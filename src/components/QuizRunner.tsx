@@ -41,6 +41,8 @@ export interface QuizSessionConfig {
   initialQuestions: QuestionItem[];
   ticketId?: number;
   sectionId?: number;
+  shuffleOptions?: boolean;
+  initialIndex?: number;
 }
 
 interface QuestionAnswerState {
@@ -81,6 +83,10 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const [answersMap, setAnswersMap] = useState<Record<string, QuestionAnswerState>>({});
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
   const [instantSingleSubmit, setInstantSingleSubmit] = useState<boolean>(true);
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(
+    Boolean(session.shuffleOptions)
+  );
+  const [shuffleSeed, setShuffleSeed] = useState<number>(() => Date.now());
   const [showExplanationInExam, setShowExplanationInExam] = useState<boolean>(true);
   const [zoomedFigure, setZoomedFigure] = useState<{
     src: string;
@@ -100,17 +106,43 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   // Reset state when session changes
   useEffect(() => {
     setQuestions(session.initialQuestions);
-    setCurrentIndex(0);
+    setCurrentIndex(session.initialIndex ?? 0);
     setAnswersMap({});
     setDraftSelection([]);
     setElapsedSec(0);
     setExamCompleted(false);
     setExamFailedReason(null);
     setPenaltyAddedCount(0);
+    if (session.shuffleOptions !== undefined) {
+      setShuffleOptions(session.shuffleOptions);
+    }
+    setShuffleSeed(Date.now());
   }, [session]);
 
   const currentQuestion = questions[currentIndex];
   const currentAnswerState = currentQuestion ? answersMap[currentQuestion.id] : undefined;
+
+  // Compute displayed options (shuffled for single/multiple when shuffleOptions is enabled)
+  const displayedOptions = useMemo(() => {
+    if (!currentQuestion) return [];
+    if (!shuffleOptions || currentQuestion.type === 'order') {
+      return currentQuestion.options;
+    }
+    const copy = [...currentQuestion.options];
+    // Deterministic seeded shuffle per question & session so options don't jump while clicking
+    let hash = shuffleSeed;
+    for (let i = 0; i < currentQuestion.id.length; i++) {
+      hash = (hash * 31 + currentQuestion.id.charCodeAt(i)) >>> 0;
+    }
+    for (let i = copy.length - 1; i > 0; i--) {
+      hash = (hash * 1664525 + 1013904223) >>> 0;
+      const j = hash % (i + 1);
+      const tmp = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+    }
+    return copy;
+  }, [currentQuestion, shuffleOptions, shuffleSeed]);
 
   // Sync draft selection when switching questions
   useEffect(() => {
@@ -384,9 +416,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       // Number keys 1..9 -> select option
       if (/^[1-9]$/.test(e.key) && !currentAnswerState?.submitted) {
         const idx = parseInt(e.key, 10) - 1;
-        if (idx < currentQuestion.options.length) {
+        if (idx < displayedOptions.length) {
           e.preventDefault();
-          handleSelectOption(currentQuestion.options[idx].id);
+          handleSelectOption(displayedOptions[idx].id);
         }
       } else if (e.key === 'Enter') {
         e.preventDefault();
@@ -412,6 +444,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     currentQuestion,
+    displayedOptions,
     currentAnswerState,
     draftSelection,
     zoomedFigure,
@@ -487,8 +520,21 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </div>
         </div>
 
-        {/* Right Controls: Timer, Instant-click toggle, Restart */}
+        {/* Right Controls: Timer, Instant-click toggle, Shuffle options toggle, Restart */}
         <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 select-none cursor-pointer">
+            <input
+              type="checkbox"
+              checked={shuffleOptions}
+              onChange={(e) => {
+                setShuffleOptions(e.target.checked);
+                setShuffleSeed(Date.now());
+              }}
+              className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
+            />
+            <span>Перемешать варианты</span>
+          </label>
+
           <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 select-none cursor-pointer">
             <input
               type="checkbox"
@@ -496,7 +542,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               onChange={(e) => setInstantSingleSubmit(e.target.checked)}
               className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
             />
-            <span>Ответ в 1 клик (для одиночных)</span>
+            <span>Ответ в 1 клик</span>
           </label>
 
           {isExamMode && (
@@ -887,7 +933,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
         ) : (
           /* Single or Multiple Choice Options */
           <div className="grid grid-cols-1 gap-2.5">
-            {currentQuestion.options.map((opt, idx) => {
+            {displayedOptions.map((opt, idx) => {
               const isSelected = draftSelection.includes(opt.id);
               const isSubmitted = Boolean(currentAnswerState?.submitted);
               const isRightOption = currentQuestion.correctAnswers.includes(opt.id);

@@ -18,6 +18,7 @@ import {
   Cloud,
   User as UserIcon,
   Users,
+  Search,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -40,6 +41,7 @@ import {
 } from './components/QuizRunner';
 import { AuthModal } from './components/AuthModal';
 import { AdminUsersView } from './components/AdminUsersView';
+import { SearchModal } from './components/SearchModal';
 import {
   auth,
   db,
@@ -104,6 +106,9 @@ export default function App() {
     useState<boolean>(true);
   const [shuffleSectionsInTest, setShuffleSectionsInTest] =
     useState<boolean>(false);
+  const [shuffleOptionsInTest, setShuffleOptionsInTest] =
+    useState<boolean>(false);
+  const [searchModalOpen, setSearchModalOpen] = useState<boolean>(false);
   const [activeSession, setActiveSession] =
     useState<QuizSessionConfig | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
@@ -251,6 +256,18 @@ export default function App() {
 
     return () => unsub();
   }, [authReady, currentUser]);
+
+  // Global keyboard shortcut Ctrl+K / Cmd+K to open fast search modal
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchModalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -472,11 +489,16 @@ export default function App() {
         'По 1 случайному вопросу из каждого из 26 разделов · Мгновенная проверка и подробный разбор',
       initialQuestions: qs,
       ticketId: Math.min(25, nextTestId),
+      shuffleOptions: shuffleOptionsInTest,
     });
   };
 
   // Start a section
-  const startSectionSession = (sectionId: number, onlyUnlearned = false) => {
+  const startSectionSession = (
+    sectionId: number,
+    onlyUnlearned = false,
+    startQuestionId?: string
+  ) => {
     const sec = SECTIONS.find((s) => s.id === sectionId);
     const allSecQs = getQuestionsBySection(sectionId);
     const filteredQs = onlyUnlearned
@@ -489,6 +511,12 @@ export default function App() {
       : allSecQs;
 
     const finalQs = filteredQs.length > 0 ? filteredQs : allSecQs;
+    const foundIndex = startQuestionId
+      ? Math.max(
+          0,
+          finalQs.findIndex((q) => q.id === startQuestionId)
+        )
+      : 0;
 
     setActiveSession({
       mode: 'section',
@@ -496,6 +524,8 @@ export default function App() {
       subtitle: `${finalQs.length} вопр. · Пошаговое заучивание с комментариями по конспекту лекций`,
       initialQuestions: finalQs,
       sectionId,
+      shuffleOptions: shuffleOptionsInTest,
+      initialIndex: foundIndex,
     });
   };
 
@@ -791,6 +821,19 @@ export default function App() {
 
             {/* Right Workspace Controls */}
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSearchModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                title="Быстрый поиск по всем 417 вопросам (Ctrl + K)"
+              >
+                <Search className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>Поиск по вопросам</span>
+                <span className="hidden sm:inline font-mono text-[10px] text-slate-400 ml-0.5">
+                  Ctrl+K
+                </span>
+              </button>
+
               {isUserAdmin(currentUser) && (
                 <button
                   type="button"
@@ -923,7 +966,7 @@ export default function App() {
                 </div>
 
                 {/* Disabled / Preview Checkboxes matching Test 2 interface */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 opacity-60">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 opacity-60">
                   <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
                     <input
                       type="checkbox"
@@ -937,8 +980,8 @@ export default function App() {
                         Приоритет новым и ошибочным вопросам
                       </div>
                       <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                        В каждом разделе сначала выбираются вопросы, на которые вы ещё не
-                        отвечали или где допускали ошибку
+                        Сначала выбираются вопросы, на которые вы ещё не отвечали или где
+                        допускали ошибку
                       </div>
                     </div>
                   </div>
@@ -957,6 +1000,24 @@ export default function App() {
                       </div>
                       <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
                         Подавать вопросы в случайном порядке тем
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                    <input
+                      type="checkbox"
+                      disabled
+                      checked={shuffleOptionsInTest}
+                      readOnly
+                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
+                    />
+                    <div className="text-xs sm:text-sm">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        Перемешивать варианты ответа
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
+                        Менять местами порядок вариантов внутри каждого вопроса
                       </div>
                     </div>
                   </div>
@@ -1027,8 +1088,8 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Test Parameters Checkboxes */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                    {/* Test Parameters Checkboxes (3 options) */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                       <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -1043,8 +1104,8 @@ export default function App() {
                             Приоритет новым и ошибочным вопросам
                           </div>
                           <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                            В каждом разделе сначала выбираются вопросы, на которые вы ещё не
-                            отвечали или где допускали ошибку
+                            Сначала выбираются вопросы, на которые вы ещё не отвечали или где
+                            допускали ошибку
                           </div>
                         </div>
                       </label>
@@ -1063,8 +1124,27 @@ export default function App() {
                             Перемешать порядок разделов
                           </div>
                           <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                            Подавать вопросы в случайном порядке тем (по умолчанию идут от 1-го
-                            к 26-му разделу)
+                            Подавать вопросы в случайном порядке тем (от 1-го к 26-му)
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={shuffleOptionsInTest}
+                          onChange={(e) =>
+                            setShuffleOptionsInTest(e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
+                        />
+                        <div className="text-xs sm:text-sm">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            Перемешивать варианты ответа
+                          </div>
+                          <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
+                            Менять местами порядок вариантов (а, б, в, г) внутри каждого
+                            вопроса
                           </div>
                         </div>
                       </label>
@@ -1680,6 +1760,19 @@ export default function App() {
           )}
         </main>
       )}
+
+      {/* Fast Search Across All 417 Questions Modal */}
+      <SearchModal
+        isOpen={searchModalOpen}
+        onClose={() => setSearchModalOpen(false)}
+        questions={ALL_QUESTIONS}
+        progressMap={progressMap}
+        onToggleBookmark={handleToggleBookmark}
+        onStartFromQuestion={(q) => {
+          setSelectedTestPart(2);
+          startSectionSession(q.sectionId, false, q.id);
+        }}
+      />
 
       {/* Account Registration, Login & Cloud Sync Modal */}
       <AuthModal

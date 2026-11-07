@@ -43,6 +43,7 @@ export interface QuizSessionConfig {
   sectionId?: number;
   shuffleOptions?: boolean;
   initialIndex?: number;
+  timeLimitSec?: number;
 }
 
 interface QuestionAnswerState {
@@ -93,15 +94,20 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     caption?: string;
   } | null>(null);
 
-  // Exam timer & state
+  // Exam / Timed session timer & state
   const isExamMode = session.mode === 'ticket_exam';
+  const hasTimeLimit =
+    isExamMode || Boolean(session.timeLimitSec && session.timeLimitSec > 0);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [examCompleted, setExamCompleted] = useState<boolean>(false);
   const [examFailedReason, setExamFailedReason] = useState<string | null>(null);
   const [penaltyAddedCount, setPenaltyAddedCount] = useState<number>(0);
 
   const baseCount = session.initialQuestions.length;
-  const maxExamTimeSec = Math.max(20, baseCount) * 60;
+  const maxExamTimeSec =
+    session.timeLimitSec && session.timeLimitSec > 0
+      ? session.timeLimitSec
+      : Math.max(20, baseCount) * 60;
 
   // Reset state when session changes
   useEffect(() => {
@@ -161,17 +167,17 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     const timer = window.setInterval(() => {
       setElapsedSec((prev) => {
         const next = prev + 1;
-        if (isExamMode && next >= maxExamTimeSec && !examCompleted) {
+        if (hasTimeLimit && next >= maxExamTimeSec && !examCompleted) {
           setExamCompleted(true);
           setExamFailedReason(
-            `Истекло время тестирования (${Math.round(maxExamTimeSec / 60)} минут).`
+            `Истекло время тренировки (${Math.round(maxExamTimeSec / 60)} минут).`
           );
         }
         return next;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [isExamMode, examCompleted, maxExamTimeSec]);
+  }, [hasTimeLimit, examCompleted, maxExamTimeSec]);
 
   // Statistics
   const stats = useMemo(() => {
@@ -559,14 +565,23 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
           <div
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono tabular-nums border ${
-              isExamMode && remainingExamSec < 180
+              hasTimeLimit && remainingExamSec < 180
                 ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 font-semibold'
+                : hasTimeLimit
+                ? 'border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold'
                 : 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
             }`}
+            title={
+              hasTimeLimit
+                ? `Обратный отсчёт времени (${Math.round(maxExamTimeSec / 60)} мин)`
+                : 'Затраченное время'
+            }
           >
             <Clock className="w-3.5 h-3.5" />
             <span>
-              {isExamMode ? formatTime(remainingExamSec) : formatTime(elapsedSec)}
+              {hasTimeLimit
+                ? `Осталось: ${formatTime(remainingExamSec)}`
+                : formatTime(elapsedSec)}
             </span>
           </div>
 
@@ -675,6 +690,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                     ? examFailedReason || stats.mistakes > 2
                       ? 'Экзамен не сдан'
                       : 'Экзамен успешно сдан!'
+                    : examFailedReason
+                    ? 'Время тренировки истекло (25 минут)'
                     : stats.mistakes === 0
                     ? 'Все вопросы пройдены без единой ошибки!'
                     : `Тренировка завершена: допущено ошибок — ${stats.mistakes}`}

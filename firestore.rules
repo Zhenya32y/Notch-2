@@ -161,6 +161,73 @@ service cloud.firestore {
         ]);
     }
 
+    // Pillar 2 & 6: Validation Blueprint for SupportTicket
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+          'ticketId',
+          'userId',
+          'displayName',
+          'contactInfo',
+          'category',
+          'questionRef',
+          'message',
+          'status',
+          'adminReply',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketId',
+          'userId',
+          'displayName',
+          'contactInfo',
+          'category',
+          'questionRef',
+          'message',
+          'status',
+          'adminReply',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ticketId)
+        && isValidId(data.userId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.contactInfo is string
+        && data.contactInfo.size() >= 1
+        && data.contactInfo.size() <= 200
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 40
+        && (data.category == 'question_issue' || data.category == 'technical' || data.category == 'suggestion')
+        && data.questionRef is string
+        && data.questionRef.size() <= 30
+        && data.message is string
+        && data.message.size() >= 1
+        && data.message.size() <= 1500
+        && data.status is string
+        && data.status.size() >= 1
+        && data.status.size() <= 20
+        && (data.status == 'open' || data.status == 'resolved')
+        && data.adminReply is string
+        && data.adminReply.size() <= 1500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isAdminTicketReplyAction() {
+      return incoming().ticketId == existing().ticketId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'adminReply',
+          'updatedAt'
+        ]);
+    }
+
     // Collection: /admins/{adminId}
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
@@ -220,6 +287,34 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(userId)
         && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Collection: /supportTickets/{ticketId}
+    match /supportTickets/{ticketId} {
+      allow get: if (isSignedIn() && isValidId(ticketId) && existing().userId == request.auth.uid)
+        || (isAdmin() && isValidId(ticketId));
+      allow list: if isBootstrappedAdmin()
+        || (isVerifiedUser() && existing().userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming())
+        && incoming().ticketId == ticketId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().adminReply == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming())
+        && isAdmin()
+        && isAdminTicketReplyAction();
+
+      allow delete: if isVerifiedUser()
+        && isValidId(ticketId)
+        && (existing().userId == request.auth.uid || isAdmin());
     }
   }
 }

@@ -127,6 +127,85 @@
         "updatedAt"
       ]
     },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "In-app support and feedback ticket submitted by a user and manageable by the administrator.",
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "contactInfo": {
+          "type": "string",
+          "description": "User contact email or Telegram handle.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "enum": ["question_issue", "technical", "suggestion"],
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "questionRef": {
+          "type": "string",
+          "description": "Optional question number reference (e.g. '14.3' or '').",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"],
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "adminReply": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticketId",
+        "userId",
+        "displayName",
+        "contactInfo",
+        "category",
+        "questionRef",
+        "message",
+        "status",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "AdminRecord": {
       "title": "AdminRecord",
       "description": "Trusted administrator lookup document.",
@@ -158,6 +237,12 @@
         "$ref": "#/entities/UserAccount"
       },
       "description": "Isolated PII and account summary directory accessible only to the owner and administrator."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": {
+        "$ref": "#/entities/SupportTicket"
+      },
+      "description": "User support and feedback tickets accessible only to the ticket author and the administrator."
     },
     "/admins/{adminId}": {
       "schema": {

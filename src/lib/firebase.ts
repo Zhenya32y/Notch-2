@@ -24,6 +24,8 @@ import {
   updateDoc,
   onSnapshot,
   serverTimestamp,
+  query,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { TicketAttemptRecord, UserQuestionProgress } from '../types/quiz';
@@ -651,6 +653,258 @@ export function subscribeToAllUserAccountsForAdmin(
     cancelled = true;
     if (unsubAccounts) unsubAccounts();
     if (unsubProgress) unsubProgress();
+  };
+}
+
+export type SupportTicketCategory = 'question_issue' | 'technical' | 'suggestion';
+export type SupportTicketStatus = 'open' | 'resolved';
+
+export interface SupportTicketRecord {
+  ticketId: string;
+  userId: string;
+  displayName: string;
+  contactInfo: string;
+  category: SupportTicketCategory;
+  questionRef: string;
+  message: string;
+  status: SupportTicketStatus;
+  adminReply: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+const LOCAL_SUPPORT_TICKETS_MIRROR_KEY = 'eesis_support_tickets_mirror_v1';
+
+export function loadLocalSupportTicketsMirror(): Record<string, SupportTicketRecord> {
+  try {
+    const raw = localStorage.getItem(LOCAL_SUPPORT_TICKETS_MIRROR_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function upsertLocalSupportTicketMirror(record: SupportTicketRecord): void {
+  try {
+    const current = loadLocalSupportTicketsMirror();
+    current[record.ticketId] = record;
+    localStorage.setItem(LOCAL_SUPPORT_TICKETS_MIRROR_KEY, JSON.stringify(current));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function createSupportTicket(params: {
+  user: User | null;
+  displayName?: string;
+  contactInfo: string;
+  category: SupportTicketCategory;
+  questionRef?: string;
+  message: string;
+}): Promise<SupportTicketRecord> {
+  const now = Date.now();
+  const randomSuffix = Math.random().toString(36).slice(2, 9);
+  const ticketId = `ticket_${now}_${randomSuffix}`;
+
+  const rawUid = params.user?.uid || `guest_${randomSuffix}`;
+  const cleanUserId = USER_ID_REGEX.test(rawUid)
+    ? rawUid.slice(0, MAX_USER_ID_LENGTH)
+    : `user_${now}`;
+
+  const cleanDisplayName = sanitizeDisplayName(
+    params.displayName || params.user?.displayName,
+    params.user?.email || params.contactInfo
+  );
+  const cleanContact = (
+    params.contactInfo.trim() ||
+    params.user?.email ||
+    'Не указан'
+  ).slice(0, 200);
+  const cleanQuestionRef = (params.questionRef || '').trim().slice(0, 30);
+  const cleanMessage = params.message.trim().slice(0, 1500);
+  const validCategories: SupportTicketCategory[] = [
+    'question_issue',
+    'technical',
+    'suggestion',
+  ];
+  const cleanCategory: SupportTicketCategory = validCategories.includes(
+    params.category
+  )
+    ? params.category
+    : 'question_issue';
+
+  const localRecord: SupportTicketRecord = {
+    ticketId,
+    userId: cleanUserId,
+    displayName: cleanDisplayName,
+    contactInfo: cleanContact,
+    category: cleanCategory,
+    questionRef: cleanQuestionRef,
+    message: cleanMessage,
+    status: 'open',
+    adminReply: '',
+    createdAtMs: now,
+    updatedAtMs: now,
+  };
+
+  // Always save to local mirror immediately
+  upsertLocalSupportTicketMirror(localRecord);
+
+  // Sync to Cloud Firestore if user is authenticated and emailVerified
+  if (
+    params.user &&
+    params.user.emailVerified &&
+    USER_ID_REGEX.test(params.user.uid)
+  ) {
+    const docPath = `supportTickets/${ticketId}`;
+    const docRef = doc(db, 'supportTickets', ticketId);
+    try {
+      await setDoc(docRef, {
+        ticketId,
+        userId: params.user.uid,
+        displayName: cleanDisplayName,
+        contactInfo: cleanContact,
+        category: cleanCategory,
+        questionRef: cleanQuestionRef,
+        message: cleanMessage,
+        status: 'open',
+        adminReply: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      if (!isOfflineFirestoreError(error)) {
+        handleFirestoreError(error, OperationType.CREATE, docPath);
+      }
+    }
+  }
+
+  return localRecord;
+}
+
+export async function replyToSupportTicketAsAdmin(
+  ticketId: string,
+  adminReply: string,
+  status: SupportTicketStatus = 'resolved'
+): Promise<void> {
+  const cleanReply = adminReply.trim().slice(0, 1500);
+  const cleanStatus: SupportTicketStatus =
+    status === 'open' ? 'open' : 'resolved';
+
+  const mirror = loadLocalSupportTicketsMirror();
+  if (mirror[ticketId]) {
+    upsertLocalSupportTicketMirror({
+      ...mirror[ticketId],
+      adminReply: cleanReply,
+      status: cleanStatus,
+      updatedAtMs: Date.now(),
+    });
+  }
+
+  if (!auth.currentUser || !auth.currentUser.emailVerified || !isUserAdmin(auth.currentUser)) {
+    return;
+  }
+
+  const docPath = `supportTickets/${ticketId}`;
+  const docRef = doc(db, 'supportTickets', ticketId);
+  try {
+    await updateDoc(docRef, {
+      adminReply: cleanReply,
+      status: cleanStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (!isOfflineFirestoreError(error)) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  }
+}
+
+export function subscribeToSupportTickets(
+  user: User | null,
+  onData: (tickets: SupportTicketRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  let unsub: (() => void) | null = null;
+  let cancelled = false;
+  const cloudMap = new Map<string, SupportTicketRecord>();
+
+  const emitMerged = () => {
+    if (cancelled) return;
+    const localMirror = loadLocalSupportTicketsMirror();
+    const isAdmin = isUserAdmin(user);
+    const mergedMap = new Map<string, SupportTicketRecord>();
+
+    Object.values(localMirror).forEach((rec) => {
+      if (isAdmin || !user || rec.userId === user.uid || rec.userId.startsWith('guest_')) {
+        mergedMap.set(rec.ticketId, rec);
+      }
+    });
+
+    cloudMap.forEach((rec, id) => {
+      mergedMap.set(id, rec);
+      upsertLocalSupportTicketMirror(rec);
+    });
+
+    const list = Array.from(mergedMap.values()).sort(
+      (a, b) => b.createdAtMs - a.createdAtMs
+    );
+    onData(list);
+  };
+
+  emitMerged();
+
+  if (user && user.emailVerified && USER_ID_REGEX.test(user.uid)) {
+    const colRef = collection(db, 'supportTickets');
+    const q = isUserAdmin(user)
+      ? colRef
+      : query(colRef, where('userId', '==', user.uid));
+
+    unsub = onSnapshot(
+      q,
+      (snap) => {
+        cloudMap.clear();
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const tId = String(d.ticketId || docSnap.id);
+          const catRaw = String(d.category || 'question_issue');
+          const cat: SupportTicketCategory =
+            catRaw === 'technical' || catRaw === 'suggestion'
+              ? catRaw
+              : 'question_issue';
+          const stRaw = String(d.status || 'open');
+          const st: SupportTicketStatus =
+            stRaw === 'resolved' ? 'resolved' : 'open';
+
+          cloudMap.set(tId, {
+            ticketId: tId,
+            userId: String(d.userId || ''),
+            displayName: String(d.displayName || 'Студент ЭЭСиС'),
+            contactInfo: String(d.contactInfo || ''),
+            category: cat,
+            questionRef: String(d.questionRef || ''),
+            message: String(d.message || ''),
+            status: st,
+            adminReply: String(d.adminReply || ''),
+            createdAtMs: extractTimestampMs(d.createdAt) || Date.now(),
+            updatedAtMs: extractTimestampMs(d.updatedAt) || Date.now(),
+          });
+        });
+        emitMerged();
+      },
+      (error) => {
+        if (isOfflineFirestoreError(error)) {
+          emitMerged();
+          return;
+        }
+        if (onError) onError(error);
+      }
+    );
+  }
+
+  return () => {
+    cancelled = true;
+    if (unsub) unsub();
   };
 }
 

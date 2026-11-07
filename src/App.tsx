@@ -486,10 +486,11 @@ export default function App() {
       mode: 'ticket_train',
       title: `Итоговый тест по всем разделам (${qs.length} вопр.)`,
       subtitle:
-        'По 1 случайному вопросу из каждого из 26 разделов · Мгновенная проверка и подробный разбор',
+        'По 1 случайному вопросу из каждого из 26 разделов · Таймер 25 минут · Мгновенная проверка и разбор',
       initialQuestions: qs,
       ticketId: Math.min(25, nextTestId),
       shuffleOptions: shuffleOptionsInTest,
+      timeLimitSec: 25 * 60,
     });
   };
 
@@ -1055,7 +1056,7 @@ export default function App() {
                       <div className="space-y-2 max-w-2xl">
                         <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
                           <Shuffle className="w-4 h-4" />
-                          <span>Тест 2 · Генератор комплексного тестирования · 26 тем</span>
+                          <span>Тест 2 · Генератор комплексного тестирования · 26 тем · 25 минут</span>
                         </div>
                         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
                           Тест 2: случайные вопросы из каждого раздела
@@ -1158,7 +1159,7 @@ export default function App() {
                         className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm sm:text-base font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors cursor-pointer"
                       >
                         <Play className="w-4 h-4 fill-current" />
-                        <span>Начать Тест 2 (26 вопросов · по 1 из каждого раздела)</span>
+                        <span>Начать Тест 2 (26 вопросов · 25 минут)</span>
                       </button>
                     </div>
                   </div>

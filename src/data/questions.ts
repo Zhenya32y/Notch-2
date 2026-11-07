@@ -1,0 +1,359 @@
+import { QuestionItem } from '../types/quiz';
+import { QUESTIONS_PART_1 } from './questionsPart1';
+import { QUESTIONS_PART_2 } from './questionsPart2';
+import { QUESTIONS_PART_3 } from './questionsPart3';
+import { SECTIONS } from './sections';
+
+export const ALL_QUESTIONS: QuestionItem[] = [
+  ...QUESTIONS_PART_1,
+  ...QUESTIONS_PART_2,
+  ...QUESTIONS_PART_3,
+];
+
+export const QUESTIONS_BY_ID: Record<string, QuestionItem> = Object.fromEntries(
+  ALL_QUESTIONS.map((q) => [q.id, q])
+);
+
+export interface ExamTicket {
+  id: number;
+  title: string;
+  subtitle: string;
+  questionIds: string[];
+  sectionsCovered: number[];
+}
+
+/**
+ * Generates 21 exam tickets of 20 questions each.
+ * Every single one of the 417 questions is guaranteed to appear in the ticket bank.
+ * Questions are interleaved across sections so each ticket tests diverse topics.
+ */
+function buildExamTickets(): ExamTicket[] {
+  const totalTickets = 21;
+  const ticketsPools: QuestionItem[][] = Array.from({ length: totalTickets }, () => []);
+
+  // Distribute questions round-robin across tickets so each ticket gets a balanced mix of sections 1..26
+  ALL_QUESTIONS.forEach((q, idx) => {
+    const ticketIndex = idx % totalTickets;
+    ticketsPools[ticketIndex].push(q);
+  });
+
+  // Ensure every ticket has exactly 20 questions (Ticket 1..18 have 20, Tickets 19..21 have 19 -> top up with high-value multi/figure questions)
+  const figureOrMultiQuestions = ALL_QUESTIONS.filter(
+    (q) => q.figure || q.type === 'multiple' || q.type === 'order' || q.hasWarning
+  );
+
+  return ticketsPools.map((pool, i) => {
+    const ticketNum = i + 1;
+    const currentIds = new Set(pool.map((q) => q.id));
+    let fillIdx = ticketNum * 3;
+    while (pool.length < 20 && fillIdx < figureOrMultiQuestions.length * 2) {
+      const candidate = figureOrMultiQuestions[fillIdx % figureOrMultiQuestions.length];
+      if (!currentIds.has(candidate.id)) {
+        pool.push(candidate);
+        currentIds.add(candidate.id);
+      }
+      fillIdx++;
+    }
+
+    // Sort questions inside the ticket by sectionId so progression feels logical (from Section 1 to Section 26)
+    const sortedPool = [...pool].sort((a, b) => {
+      if (a.sectionId !== b.sectionId) return a.sectionId - b.sectionId;
+      return a.numberInSection - b.numberInSection;
+    });
+
+    const sectionsCovered = Array.from(new Set(sortedPool.map((q) => q.sectionId)));
+
+    return {
+      id: ticketNum,
+      title: `Билет № ${ticketNum}`,
+      subtitle: `${sortedPool.length} вопросов · ${sectionsCovered.length} тем курса`,
+      questionIds: sortedPool.map((q) => q.id),
+      sectionsCovered,
+    };
+  });
+}
+
+export const EXAM_TICKETS: ExamTicket[] = buildExamTickets();
+
+export function getQuestionsBySection(sectionId: number): QuestionItem[] {
+  return ALL_QUESTIONS.filter((q) => q.sectionId === sectionId);
+}
+
+/**
+ * Generates a test consisting of random questions from each of the 26 sections.
+ */
+export function generateRandomTestAcrossSections(options?: {
+  questionsPerSection?: number;
+  shuffleOrder?: boolean;
+  prioritizeUnlearnedIds?: Set<string>;
+}): QuestionItem[] {
+  const perSection = options?.questionsPerSection ?? 1;
+  const selected: QuestionItem[] = [];
+
+  for (const sec of SECTIONS) {
+    const secPool = getQuestionsBySection(sec.id);
+    if (secPool.length === 0) continue;
+
+    let candidates = [...secPool];
+    if (options?.prioritizeUnlearnedIds && options.prioritizeUnlearnedIds.size > 0) {
+      const unlearnedInSec = candidates.filter((q) =>
+        options.prioritizeUnlearnedIds!.has(q.id)
+      );
+      if (unlearnedInSec.length >= perSection) {
+        candidates = unlearnedInSec;
+      }
+    }
+
+    // Shuffle candidates for this section
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = candidates[i];
+      candidates[i] = candidates[j];
+      candidates[j] = tmp;
+    }
+
+    selected.push(...candidates.slice(0, perSection));
+  }
+
+  if (options?.shuffleOrder) {
+    for (let i = selected.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = selected[i];
+      selected[i] = selected[j];
+      selected[j] = tmp;
+    }
+  }
+
+  return selected;
+}
+
+export function getPenaltyQuestions(
+  sectionId: number,
+  excludeIds: Set<string>,
+  count: number = 5
+): QuestionItem[] {
+  // Prefer questions from the same section first, then adjacent sections in the same thematic block
+  const sameSection = ALL_QUESTIONS.filter(
+    (q) => q.sectionId === sectionId && !excludeIds.has(q.id)
+  );
+  if (sameSection.length >= count) {
+    return sameSection.slice(0, count);
+  }
+
+  const nearbySections = ALL_QUESTIONS.filter(
+    (q) =>
+      Math.abs(q.sectionId - sectionId) <= 2 &&
+      q.sectionId !== sectionId &&
+      !excludeIds.has(q.id)
+  );
+  return [...sameSection, ...nearbySections].slice(0, count);
+}
+
+export function checkAnswerCorrectness(
+  question: QuestionItem,
+  userAnswers: string[]
+): boolean {
+  if (question.type === 'order') {
+    if (userAnswers.length !== question.correctAnswers.length) return false;
+    return question.correctAnswers.every((ans, idx) => userAnswers[idx] === ans);
+  }
+
+  if (userAnswers.length !== question.correctAnswers.length) return false;
+  const correctSet = new Set(question.correctAnswers);
+  return userAnswers.every((ans) => correctSet.has(ans));
+}
+
+export interface OptionDiagnostic {
+  optionId: string;
+  optionText: string;
+  formula?: boolean;
+  kind:
+    | 'correct_selected' // User picked it and it's right
+    | 'wrong_selected' // User picked it and it's wrong (false positive)
+    | 'correct_missed' // User didn't pick it, but it was required (false negative)
+    | 'order_match' // Correct position in order question
+    | 'order_mismatch'; // Wrong position in order question
+  positionIndex?: number;
+  expectedOptionId?: string;
+  expectedOptionText?: string;
+  note: string;
+}
+
+export interface MistakeDiagnosticReport {
+  isCorrect: boolean;
+  headline: string;
+  summaryReason: string;
+  optionDiagnostics: OptionDiagnostic[];
+  memoryRule: string;
+  sectionTitle: string;
+}
+
+const SECTION_MEMORY_RULES: Record<number, string> = {
+  1: 'Запомните иерархию: Энергосистема (тепло + эл. часть) → ЭЭСиС (генераторы + сети + ЭП) → Электрическая сеть (подстанции + ЛЭП, без генераторов и приёмников).',
+  2: 'Ряд классов напряжения в РФ: 0,22; 0,38; 0,66; 3; 6; 10; 20; 35; 110; 150; 220; 330; 500; 750; 1150 кВ. Выше 220 кВ и до 750 кВ — сверхвысокое (СВН); 1150 кВ — ультравысокое (УВН). Номинальное напряжение генератора всегда на 5% выше номинального напряжения сети (кроме 15,75; 20; 24 кВ).',
+  3: 'Категории надежности (ПУЭ 1.2.18–1.2.21): I категория (и особая группа с 3-м источником) — угроза жизни, безопасности, взрыв/пожар, сложный техпроцесс; II категория — массовый недоотпуск продукции, простой рабочих; III категория — все остальные (перерыв на ремонт до 1 суток).',
+  4: 'Мощность ламп накаливания и ЭП зависит от напряжения нелинейно; у асинхронных двигателей вращающий момент пропорционален квадрату напряжения (M ~ U²), поэтому снижение напряжения вызывает рост тока статора и перегрев.',
+  5: 'По ГОСТ 32144-2013: отклонение частоты в синхронизированной системе ±0,2 Гц (95% времени) и ±0,4 Гц (100% времени); в изолированной ±1 Гц и ±5 Гц. Медленные изменения напряжения: ±10% от номинального (в ГОСТ 29322 — нормально ±5%, предельно ±10%).',
+  6: 'Золотое правило ЭЭСиС: Частота f однозначно связана с балансом АКТИВНОЙ мощности P (регулируется турбинами АРЧВ/АРЧМ), а Напряжение U связано с балансом РЕАКТИВНОЙ мощности Q (регулируется возбуждением генераторов и КУ). Реактивный ток создаёт основную продольную потерю напряжения ΔU = (PR + QX)/U.',
+  7: 'Вращающий момент двигателя уравновешивается моментом сопротивления механизма: при m_вр > m_сопр ротор ускоряется (частота вращения растёт), при m_вр < m_сопр — тормозится.',
+  8: 'В суточном графике: АЭС и ТЭЦ работают в базисной части (максимум КПД и минимум манёвренности); КЭС — в базовой и полупиковой; ГЭС и ГАЭС — снимают острые пики (а ГАЭС ночью работает в насосном режиме, заполняя провал графика).',
+  9: 'Порядок мощностей по убыванию (9.7–9.10): 1) Суммарная установленная мощность всех ЭП → 2) Суммарный максимум нагрузок потребителей → 3) Суммарная нагрузка энергосистемы (с учётом потерь в сети и разновременности) → 4) Установленная мощность генераторов станций (или с учётом резерва).',
+  10: 'Закон регулирования напряжения: встречное регулирование — повышаем напряжение на шинах ЦП в часы максимума (+5%) и поддерживаем номинальное (или снижаем) в часы минимума нагрузки, чтобы скомпенсировать потери ΔU в распределительной сети.',
+  11: 'Средства регулирования напряжения: ПБВ (переключение без возбуждения, со снятием напряжения ±5%) меняет число витков сезонно; РПН (регулирование под нагрузкой) оперативно меняет коэффициент трансформации k_т под током.',
+  12: 'По суточным графикам нагрузки: промышленность (3 смены) имеет самый плоский график (высокая базовая часть); бытовая и осветительная нагрузка имеет ярко выраженный вечерний пик и глубокий ночной провал.',
+  13: 'Коэффициент участия в максимуме k_м показывает долю нагрузки i-го потребителя в момент прохождения пика всей энергосистемы (t_м): k_м = P_i(t_м) / P_i_макс. Если пик потребителя совпадает с пиком системы, k_м = 1,0.',
+  14: 'Показатели графиков нагрузки: k_зап = P_ср / P_макс = T_нб / T (всегда ≤ 1); k_ф = P_скв / P_ср (всегда ≥ 1); k_макс = P_макс / P_ср = 1 / k_зап (всегда ≥ 1); неравномерность α = P_мин / P_макс.',
+  15: 'Сезонные и суточные факторы: зимой максимум выше из-за отопления и короткого светового дня; переход к многосменной работе предприятий и выравнивание тарифов уплотняют график (повышают k_зап и T_нб).',
+  16: 'Коэффициент мощности cos φ: у ламп накаливания и печей сопротивления cos φ ≈ 1,0; у промышленных предприятий с АД без компенсации cos φ ≈ 0,7–0,8; у сварочных трансформаторов и дуговых печей — низкий (0,4–0,6).',
+  17: 'На P-Q-диаграмме турбогенератора: дуга AB — ограничение по току ротора (перегрев обмотки возбуждения в режиме выдачи Q); дуга BC — ограничение по току статора; дуга CD — ограничение по нагреву торцевых зон статора в режиме недовозбуждения (потребления Q); вертикаль — предел мощности турбины.',
+  18: 'Установка КУ (генерация Q_КУ в узле нагрузки) разгружает сеть от реактивного тока: полная мощность S и ток I в линии уменьшаются → активные потери ΔP, реактивные потери ΔQ и потеря напряжения ΔU в линии СНИЖАЮТСЯ, а напряжение у потребителя U₂ ПОВЫШАЕТСЯ.',
+  19: 'Компенсирующие устройства: БСК (конденсаторы) — только выдают Q, но имеют отрицательный регулирующий эффект (Q_БСК ~ U²); СК (синхронные компенсаторы) и СТК/СТАТКОМ — плавно и быстро выдают и потребляют Q; ШР (шунтирующие реакторы) — потребляют избыточную зарядную мощность линий СВН.',
+  20: 'Условие баланса с КУ: Q_с + Q_КУ = Q_н + ΔQ. Установка КУ непосредственно в узлах нагрузки (в распределительных сетях) даёт максимальный эффект снижения потерь ΔP на всех ступенях трансформации выше.',
+  21: 'В электрических сетях России относительные потери электроэнергии составляют порядка 9–11% от отпуска в сеть, что выше уровня ряда промышленно развитых стран (4–7%) из-за протяжённости сетей и структуры классов напряжения.',
+  22: 'Структура потерь: наибольшая доля нагрузочных потерь приходится на распределительные сети 0,4–10 кВ и 35–110 кВ; потери холостого хода (условно-постоянные) преобладают в трансформаторах, а потери на корону — в воздушных линиях СВН (330–750 кВ) при плохой погоде.',
+  23: 'Классификация потерь: Отчётные (фактические) = Технические (нагрузочные ΔW_н + условно-постоянные ΔW_уп) + Коммерческие (погрешности учёта, хищения, неплатежи) + Расход на собственные нужды подстанций.',
+  24: 'Нагрузочные потери квадратично зависят от тока (ΔP ~ I² ~ (P² + Q²)/U²): повышение напряжения U, повышение cos φ и выравнивание графика нагрузки (снижение k_ф) радикально снижают нагрузочные потери.',
+  25: 'Время наибольших потерь τ всегда меньше числа часов использования максимальной нагрузки T_нб (при неравномерном графике τ < T_нб ≤ 8760 ч). Только при идеально плоском графике (P = const весь год) τ = T_нб = 8760 ч. Потери за год: ΔW = ΔP_макс · τ.',
+  26: 'Мероприятия по снижению потерь делятся на: организационные (беззатратные — оптимизация мест размыкания контуров, отключение трансформаторов в малые нагрузки, фазировка) и технические (с капиталовложениями — установка КУ, замена проводов и трансформаторов).',
+};
+
+export function analyzeMistake(
+  question: QuestionItem,
+  userAnswers: string[]
+): MistakeDiagnosticReport {
+  const isCorrect = checkAnswerCorrectness(question, userAnswers);
+  const sectionObj = SECTIONS.find((s) => s.id === question.sectionId);
+  const sectionTitle = sectionObj
+    ? `Раздел ${sectionObj.id}. ${sectionObj.title}`
+    : `Раздел ${question.sectionId}`;
+  const memoryRule =
+    SECTION_MEMORY_RULES[question.sectionId] ||
+    'Внимательно сверяйте формулировку вопроса с определениями конспекта лекций и нормами ПУЭ/ГОСТ.';
+
+  const optionDiagnostics: OptionDiagnostic[] = [];
+
+  if (question.type === 'order') {
+    question.correctAnswers.forEach((expectedId, index) => {
+      const userId = userAnswers[index];
+      const userOpt = question.options.find((o) => o.id === userId);
+      const expectedOpt = question.options.find((o) => o.id === expectedId);
+      const match = userId === expectedId;
+
+      optionDiagnostics.push({
+        optionId: userId || '—',
+        optionText: userOpt ? `${userOpt.id}) ${userOpt.text}` : 'Не выбрано',
+        formula: userOpt?.formula,
+        kind: match ? 'order_match' : 'order_mismatch',
+        positionIndex: index + 1,
+        expectedOptionId: expectedId,
+        expectedOptionText: expectedOpt
+          ? `${expectedOpt.id}) ${expectedOpt.text}`
+          : expectedId,
+        note: match
+          ? `Позиция ${index + 1} указана верно.`
+          : `Ошибка на позиции ${index + 1}: вы поставили «${userOpt ? userOpt.id + ') ' + userOpt.text : '—'}», а должно быть «${expectedOpt ? expectedOpt.id + ') ' + expectedOpt.text : expectedId}».`,
+      });
+    });
+
+    const wrongPositions = optionDiagnostics.filter(
+      (d) => d.kind === 'order_mismatch'
+    ).length;
+
+    return {
+      isCorrect,
+      headline: isCorrect
+        ? 'Последовательность составлена абсолютно верно!'
+        : `Нарушен порядок следования элементов (ошибок по позициям: ${wrongPositions} из ${question.correctAnswers.length})`,
+      summaryReason: isCorrect
+        ? 'Все 4 элемента ранжированы в точном соответствии с балансом мощностей энергосистемы.'
+        : `Правильная последовательность: ${question.correctAnswers.join(' → ')}. Ваш ответ: ${userAnswers.length ? userAnswers.join(' → ') : 'не заполнено'}.`,
+      optionDiagnostics,
+      memoryRule,
+      sectionTitle,
+    };
+  }
+
+  // Single or Multiple choice
+  const userSet = new Set(userAnswers);
+  const correctSet = new Set(question.correctAnswers);
+
+  question.options.forEach((opt) => {
+    const isSelected = userSet.has(opt.id);
+    const isRight = correctSet.has(opt.id);
+
+    if (isSelected && isRight) {
+      optionDiagnostics.push({
+        optionId: opt.id,
+        optionText: opt.text,
+        formula: opt.formula,
+        kind: 'correct_selected',
+        note:
+          question.type === 'multiple'
+            ? 'Верно отмеченный вариант (входит в правильный набор).'
+            : 'Единственно верный ответ выбран правильно.',
+      });
+    } else if (isSelected && !isRight) {
+      optionDiagnostics.push({
+        optionId: opt.id,
+        optionText: opt.text,
+        formula: opt.formula,
+        kind: 'wrong_selected',
+        note:
+          question.type === 'multiple'
+            ? 'Ошибочно выбранный вариант — это утверждение/значение не подходит под условие вопроса.'
+            : 'Вы выбрали этот вариант, но он неверный — см. пояснение по конспекту ниже.',
+      });
+    } else if (!isSelected && isRight) {
+      optionDiagnostics.push({
+        optionId: opt.id,
+        optionText: opt.text,
+        formula: opt.formula,
+        kind: 'correct_missed',
+        note:
+          question.type === 'multiple'
+            ? 'Упущен верный вариант! В вопросах с множественным выбором необходимо отметить все правильные пункты без исключения.'
+            : 'Именно этот вариант является правильным ответом на вопрос.',
+      });
+    }
+  });
+
+  const wrongSelectedCount = optionDiagnostics.filter(
+    (d) => d.kind === 'wrong_selected'
+  ).length;
+  const missedCorrectCount = optionDiagnostics.filter(
+    (d) => d.kind === 'correct_missed'
+  ).length;
+
+  let headline = 'Ответ верный!';
+  let summaryReason = 'Вы правильно определили все верные варианты ответа.';
+
+  if (!isCorrect) {
+    if (question.type === 'single') {
+      const chosenOpt = question.options.find((o) => o.id === userAnswers[0]);
+      const rightOpt = question.options.find(
+        (o) => o.id === question.correctAnswers[0]
+      );
+      headline = `Ошибка: выбран вариант «${userAnswers[0] || '—'}» вместо «${question.correctAnswers[0]}»`;
+      summaryReason = `Вы ответили «${chosenOpt ? chosenOpt.id + ') ' + chosenOpt.text : '—'}», однако правильным является вариант «${rightOpt ? rightOpt.id + ') ' + rightOpt.text : question.correctAnswers[0]}».`;
+    } else {
+      const parts: string[] = [];
+      if (wrongSelectedCount > 0) {
+        parts.push(`выбрано лишних неверных вариантов: ${wrongSelectedCount}`);
+      }
+      if (missedCorrectCount > 0) {
+        parts.push(`не отмечено верных вариантов: ${missedCorrectCount}`);
+      }
+      headline = `Неполный или ошибочный набор ответов (${parts.join(', ')})`;
+      summaryReason = `Для зачёта вопроса № ${question.id} требовалось выбрать комбинацию [${question.correctAnswers.join(', ')}] (всего ${question.correctAnswers.length} вар.), а вы указали [${userAnswers.join(', ') || 'ничего'}].`;
+    }
+  }
+
+  return {
+    isCorrect,
+    headline,
+    summaryReason,
+    optionDiagnostics,
+    memoryRule,
+    sectionTitle,
+  };
+}

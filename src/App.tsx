@@ -1,0 +1,1530 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Play,
+  CheckCircle2,
+  XCircle,
+  BookOpen,
+  Shuffle,
+  Bookmark,
+  AlertTriangle,
+  Sun,
+  Moon,
+  RotateCcw,
+  Award,
+  Layers,
+  Zap,
+  Image as ImageIcon,
+  CheckSquare,
+  Cloud,
+  User as UserIcon,
+  Users,
+} from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  QuestionItem,
+  TicketAttemptRecord,
+  UserQuestionProgress,
+} from './types/quiz';
+import {
+  ALL_QUESTIONS,
+  EXAM_TICKETS,
+  QUESTIONS_BY_ID,
+  getQuestionsBySection,
+  generateRandomTestAcrossSections,
+} from './data/questions';
+import { SECTIONS } from './data/sections';
+import {
+  QuizRunner,
+  QuizSessionConfig,
+  QuizSessionMode,
+} from './components/QuizRunner';
+import { AuthModal } from './components/AuthModal';
+import { AdminUsersView } from './components/AdminUsersView';
+import {
+  auth,
+  db,
+  doc,
+  onSnapshot,
+  saveUserProgressToCloud,
+  mergeQuestionProgressMaps,
+  mergeTicketRecordsMaps,
+  handleFirestoreError,
+  isOfflineFirestoreError,
+  OperationType,
+  isUserAdmin,
+  User,
+} from './lib/firebase';
+
+type NavTab =
+  | 'test'
+  | 'sections'
+  | 'mistakes'
+  | 'bookmarks'
+  | 'marathon'
+  | 'admin_users';
+
+const STORAGE_PROGRESS_KEY = 'eesis_pdd_progress_v1';
+const STORAGE_TICKETS_KEY = 'eesis_pdd_tickets_v1';
+const STORAGE_THEME_KEY = 'eesis_pdd_theme_v1';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>('test');
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_THEME_KEY) === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  const [progressMap, setProgressMap] = useState<
+    Record<string, UserQuestionProgress>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_PROGRESS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const [ticketRecords, setTicketRecords] = useState<
+    Record<number, TicketAttemptRecord>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_TICKETS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const [prioritizeUnlearnedInTest, setPrioritizeUnlearnedInTest] =
+    useState<boolean>(true);
+  const [shuffleSectionsInTest, setShuffleSectionsInTest] =
+    useState<boolean>(false);
+  const [activeSession, setActiveSession] =
+    useState<QuizSessionConfig | null>(null);
+  const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
+
+  // Firebase Auth & Cloud Sync State
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [syncStatus, setSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'error'
+  >('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const isApplyingRemoteRef = React.useRef<boolean>(false);
+  const initialCloudMergeDoneRef = React.useRef<string | null>(null);
+  const previousUidRef = React.useRef<string | null>(null);
+
+  const clearLocalSessionStateOnSignOut = React.useCallback(() => {
+    isApplyingRemoteRef.current = true;
+    setProgressMap({});
+    setTicketRecords({});
+    try {
+      localStorage.removeItem(STORAGE_PROGRESS_KEY);
+      localStorage.removeItem(STORAGE_TICKETS_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setActiveSession((prev) => {
+      if (!prev) return null;
+      if (prev.mode === 'mistakes' || prev.mode === 'bookmarks') {
+        return null;
+      }
+      // Clone session object so QuizRunner resets all answered questions on screen to clean state
+      return { ...prev };
+    });
+    window.setTimeout(() => {
+      isApplyingRemoteRef.current = false;
+    }, 150);
+  }, []);
+
+  // Track Firebase Auth State
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      const prevUid = previousUidRef.current;
+      const nextUid = user?.uid || null;
+
+      if (prevUid && !nextUid) {
+        // User signed out -> reset screen to clean questions
+        clearLocalSessionStateOnSignOut();
+      } else if (prevUid && nextUid && prevUid !== nextUid) {
+        // Switched directly to another account -> clear previous user's local cache before loading new user
+        clearLocalSessionStateOnSignOut();
+      }
+
+      previousUidRef.current = nextUid;
+      setCurrentUser(user);
+      setAuthReady(true);
+      if (!user) {
+        initialCloudMergeDoneRef.current = null;
+        setSyncStatus('idle');
+        setLastSyncedAt(null);
+      }
+    });
+    return () => unsub();
+  }, [clearLocalSessionStateOnSignOut]);
+
+  // Real-time Firestore listener when user is authenticated
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+
+    // Immediately record account in local mirror and attempt cloud sync
+    saveUserProgressToCloud(currentUser, progressMap, ticketRecords).catch(
+      () => {}
+    );
+
+    const docPath = `userProgress/${currentUser.uid}`;
+    const docRef = doc(db, 'userProgress', currentUser.uid);
+
+    const unsub = onSnapshot(
+      docRef,
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          // Document doesn't exist in cloud yet -> push local progress if email is verified
+          if (
+            currentUser.emailVerified &&
+            initialCloudMergeDoneRef.current !== currentUser.uid
+          ) {
+            initialCloudMergeDoneRef.current = currentUser.uid;
+            setSyncStatus('syncing');
+            saveUserProgressToCloud(currentUser, progressMap, ticketRecords)
+              .then(() => {
+                setSyncStatus('synced');
+                setLastSyncedAt(Date.now());
+              })
+              .catch(() => setSyncStatus('error'));
+          }
+          return;
+        }
+
+        const data = snapshot.data();
+        const cloudQuestions = (data.questionsProgress || {}) as Record<
+          string,
+          UserQuestionProgress
+        >;
+        const cloudTickets = (data.ticketsProgress || {}) as Record<
+          string,
+          TicketAttemptRecord
+        >;
+
+        isApplyingRemoteRef.current = true;
+        setProgressMap((prevLocal) =>
+          mergeQuestionProgressMaps(prevLocal, cloudQuestions)
+        );
+        setTicketRecords((prevLocalTickets) =>
+          mergeTicketRecordsMaps(prevLocalTickets, cloudTickets)
+        );
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+
+        // If first time merging on this device, also push any local-only items back to cloud
+        if (
+          currentUser.emailVerified &&
+          initialCloudMergeDoneRef.current !== currentUser.uid
+        ) {
+          initialCloudMergeDoneRef.current = currentUser.uid;
+          const mergedQs = mergeQuestionProgressMaps(progressMap, cloudQuestions);
+          const mergedTs = mergeTicketRecordsMaps(ticketRecords, cloudTickets);
+          saveUserProgressToCloud(currentUser, mergedQs, mergedTs).catch(
+            () => {}
+          );
+        }
+
+        window.setTimeout(() => {
+          isApplyingRemoteRef.current = false;
+        }, 150);
+      },
+      (error) => {
+        if (isOfflineFirestoreError(error)) {
+          setSyncStatus('idle');
+          return;
+        }
+        setSyncStatus('error');
+        handleFirestoreError(error, OperationType.GET, docPath);
+      }
+    );
+
+    return () => unsub();
+  }, [authReady, currentUser]);
+
+  // Sync dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+
+  // Persist user progress to localStorage & Cloud
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_PROGRESS_KEY, JSON.stringify(progressMap));
+    } catch {
+      // ignore storage errors
+    }
+  }, [progressMap]);
+
+  // Persist ticket records to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_TICKETS_KEY, JSON.stringify(ticketRecords));
+    } catch {
+      // ignore storage errors
+    }
+  }, [ticketRecords]);
+
+  // Debounced automatic cloud save when local progressMap or ticketRecords change
+  useEffect(() => {
+    if (
+      !authReady ||
+      !currentUser ||
+      !currentUser.emailVerified ||
+      isApplyingRemoteRef.current
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setSyncStatus('syncing');
+      saveUserProgressToCloud(currentUser, progressMap, ticketRecords)
+        .then(() => {
+          setSyncStatus('synced');
+          setLastSyncedAt(Date.now());
+        })
+        .catch(() => {
+          setSyncStatus('error');
+        });
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+  }, [progressMap, ticketRecords, authReady, currentUser]);
+
+  const handleForceCloudSync = async () => {
+    if (!currentUser) return;
+    setSyncStatus('syncing');
+    try {
+      await saveUserProgressToCloud(currentUser, progressMap, ticketRecords);
+      setSyncStatus('synced');
+      setLastSyncedAt(Date.now());
+    } catch {
+      setSyncStatus('error');
+    }
+  };
+
+  // Record an answer for a question
+  const handleRecordAnswer = (questionId: string, isCorrect: boolean) => {
+    setProgressMap((prev) => {
+      const existing = prev[questionId] || {
+        questionId,
+        status: 'unseen',
+        attempts: 0,
+        correctStreak: 0,
+        bookmarked: false,
+      };
+
+      const nextAttempts = existing.attempts + 1;
+      const nextStreak = isCorrect ? existing.correctStreak + 1 : 0;
+
+      let nextStatus = existing.status;
+      if (!isCorrect) {
+        nextStatus = 'mistake';
+      } else if (nextStreak >= 2) {
+        nextStatus = 'mastered';
+      } else {
+        nextStatus = 'correct';
+      }
+
+      return {
+        ...prev,
+        [questionId]: {
+          ...existing,
+          status: nextStatus,
+          attempts: nextAttempts,
+          correctStreak: nextStreak,
+          lastAnsweredAt: Date.now(),
+          lastMistakeAt: !isCorrect ? Date.now() : existing.lastMistakeAt,
+        },
+      };
+    });
+  };
+
+  // Toggle bookmark
+  const handleToggleBookmark = (questionId: string) => {
+    setProgressMap((prev) => {
+      const existing = prev[questionId] || {
+        questionId,
+        status: 'unseen',
+        attempts: 0,
+        correctStreak: 0,
+        bookmarked: false,
+      };
+      return {
+        ...prev,
+        [questionId]: {
+          ...existing,
+          bookmarked: !existing.bookmarked,
+        },
+      };
+    });
+  };
+
+  // Record finished ticket
+  const handleFinishTicket = (result: {
+    ticketId: number;
+    passed: boolean;
+    score: number;
+    totalQuestions: number;
+    mistakesCount: number;
+    timeSpentSec: number;
+  }) => {
+    setTicketRecords((prev) => ({
+      ...prev,
+      [result.ticketId]: {
+        ...result,
+        completedAt: Date.now(),
+      },
+    }));
+  };
+
+  // Global stats computation
+  const globalStats = useMemo(() => {
+    let seen = 0;
+    let correctOrMastered = 0;
+    let mastered = 0;
+    let mistakes = 0;
+    let bookmarked = 0;
+
+    ALL_QUESTIONS.forEach((q) => {
+      const p = progressMap[q.id];
+      if (!p) return;
+      if (p.bookmarked) bookmarked++;
+      if (p.status !== 'unseen') seen++;
+      if (p.status === 'correct' || p.status === 'mastered') {
+        correctOrMastered++;
+      }
+      if (p.status === 'mastered') mastered++;
+      if (p.status === 'mistake') mistakes++;
+    });
+
+    const passedTickets = Object.values(ticketRecords).filter(
+      (r) => r.passed
+    ).length;
+
+    return {
+      total: ALL_QUESTIONS.length,
+      seen,
+      correctOrMastered,
+      mastered,
+      mistakes,
+      bookmarked,
+      passedTickets,
+    };
+  }, [progressMap, ticketRecords]);
+
+  // Lists of mistake & bookmarked questions
+  const mistakeQuestions = useMemo(
+    () => ALL_QUESTIONS.filter((q) => progressMap[q.id]?.status === 'mistake'),
+    [progressMap]
+  );
+
+  const bookmarkedQuestions = useMemo(
+    () => ALL_QUESTIONS.filter((q) => progressMap[q.id]?.bookmarked),
+    [progressMap]
+  );
+
+  // Start a random test with 1 question from each of the 26 sections
+  const startRandomCrossSectionTest = () => {
+    const unlearnedSet = new Set<string>(
+      ALL_QUESTIONS.filter(
+        (q) =>
+          !progressMap[q.id] ||
+          progressMap[q.id].status === 'unseen' ||
+          progressMap[q.id].status === 'mistake'
+      ).map((q) => q.id)
+    );
+
+    const qs = generateRandomTestAcrossSections({
+      questionsPerSection: 1,
+      shuffleOrder: shuffleSectionsInTest,
+      prioritizeUnlearnedIds: prioritizeUnlearnedInTest
+        ? unlearnedSet
+        : undefined,
+    });
+
+    const nextTestId = Object.keys(ticketRecords).length + 1;
+
+    setActiveSession({
+      mode: 'ticket_train',
+      title: `Итоговый тест по всем разделам (${qs.length} вопр.)`,
+      subtitle:
+        'По 1 случайному вопросу из каждого из 26 разделов · Мгновенная проверка и подробный разбор',
+      initialQuestions: qs,
+      ticketId: Math.min(25, nextTestId),
+    });
+  };
+
+  // Start a section
+  const startSectionSession = (sectionId: number, onlyUnlearned = false) => {
+    const sec = SECTIONS.find((s) => s.id === sectionId);
+    const allSecQs = getQuestionsBySection(sectionId);
+    const filteredQs = onlyUnlearned
+      ? allSecQs.filter(
+          (q) =>
+            !progressMap[q.id] ||
+            progressMap[q.id].status === 'unseen' ||
+            progressMap[q.id].status === 'mistake'
+        )
+      : allSecQs;
+
+    const finalQs = filteredQs.length > 0 ? filteredQs : allSecQs;
+
+    setActiveSession({
+      mode: 'section',
+      title: `Раздел ${sectionId}. ${sec?.title || ''}`,
+      subtitle: `${finalQs.length} вопр. · Пошаговое заучивание с комментариями по конспекту лекций`,
+      initialQuestions: finalQs,
+      sectionId,
+    });
+  };
+
+  // Reset all progress
+  const handleResetAllProgress = () => {
+    setProgressMap({});
+    setTicketRecords({});
+    setConfirmResetOpen(false);
+    try {
+      localStorage.removeItem(STORAGE_PROGRESS_KEY);
+      localStorage.removeItem(STORAGE_TICKETS_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      {/* Top Bar Contract: Single-row <header> with 3 distinct zones separated by gap-8 */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Identity (Single text element, whitespace-nowrap shrink-0) */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSession(null);
+              setActiveTab('test');
+            }}
+            className="not-italic font-bold font-[system-ui] text-[19px] tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Тренажер
+          </button>
+
+          {/* Zone 2: Primary Navigation (5 text links, single-line) */}
+          <nav className="hidden md:flex items-center gap-6 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSession(null);
+                setActiveTab('test');
+              }}
+              className={`text-sm font-medium whitespace-nowrap shrink-0 py-5 border-b-2 transition-colors cursor-pointer ${
+                !activeSession && activeTab === 'test'
+                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Тест
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSession(null);
+                setActiveTab('sections');
+              }}
+              className={`text-sm font-medium whitespace-nowrap shrink-0 py-5 border-b-2 transition-colors cursor-pointer ${
+                !activeSession && activeTab === 'sections'
+                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Разделы (26)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSession(null);
+                setActiveTab('mistakes');
+              }}
+              className={`text-sm font-medium whitespace-nowrap shrink-0 py-5 border-b-2 transition-colors cursor-pointer ${
+                !activeSession && activeTab === 'mistakes'
+                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Ошибки ({globalStats.mistakes})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSession(null);
+                setActiveTab('bookmarks');
+              }}
+              className={`text-sm font-medium whitespace-nowrap shrink-0 py-5 border-b-2 transition-colors cursor-pointer ${
+                !activeSession && activeTab === 'bookmarks'
+                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Избранное ({globalStats.bookmarked})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSession(null);
+                setActiveTab('marathon');
+              }}
+              className={`text-sm font-medium whitespace-nowrap shrink-0 py-5 border-b-2 transition-colors cursor-pointer ${
+                !activeSession && activeTab === 'marathon'
+                  ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Марафон 417
+            </button>
+          </nav>
+
+          {/* Zone 3: Single Primary Action Button — Account Login / Profile */}
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            {currentUser
+              ? `${
+                  currentUser.displayName ||
+                  currentUser.email?.split('@')[0] ||
+                  'Аккаунт'
+                }${currentUser.emailVerified ? ' ✓' : ''}`
+              : 'Войти в аккаунт'}
+          </button>
+        </div>
+
+        {/* Mobile Navigation Strip */}
+        <div className="flex md:hidden items-center justify-around border-t border-slate-200 dark:border-slate-800 px-2 py-1.5 bg-slate-50 dark:bg-slate-900 text-xs overflow-x-auto">
+          {(
+            [
+              ['test', 'Тест'],
+              ['sections', 'Разделы'],
+              ['mistakes', `Ошибки (${globalStats.mistakes})`],
+              ['bookmarks', `Избранное (${globalStats.bookmarked})`],
+              ['marathon', 'Марафон'],
+            ] as const
+          ).map(([tabKey, label]) => (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => {
+                setActiveSession(null);
+                setActiveTab(tabKey);
+              }}
+              className={`px-2.5 py-1.5 rounded-md font-medium whitespace-nowrap ${
+                !activeSession && activeTab === tabKey
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* Active Quiz Session View OR Main Dashboard */}
+      {activeSession ? (
+        <main className="flex-1">
+          <QuizRunner
+            session={activeSession}
+            progressMap={progressMap}
+            onRecordAnswer={handleRecordAnswer}
+            onToggleBookmark={handleToggleBookmark}
+            onFinishTicket={handleFinishTicket}
+            onExit={() => setActiveSession(null)}
+            onRestartSession={(customQuestions, customMode) => {
+              if (customQuestions && customMode) {
+                setActiveSession({
+                  mode: customMode,
+                  title: 'Отработка ошибок текущей сессии',
+                  subtitle: `Вопросов к исправлению: ${customQuestions.length}`,
+                  initialQuestions: customQuestions,
+                });
+              } else if (
+                activeSession.mode === 'ticket_train' ||
+                activeSession.mode === 'ticket_exam'
+              ) {
+                startRandomCrossSectionTest();
+              } else {
+                setActiveSession({ ...activeSession });
+              }
+            }}
+          />
+        </main>
+      ) : (
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+          {/* Workspace Secondary Sub-Toolbar: Stats Progress + Theme Switch */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5 flex-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Прогресс изучения курса:
+                </span>
+                <span className="font-mono tabular-nums">
+                  Освоено вопросов:{' '}
+                  <strong className="text-emerald-600 dark:text-emerald-400">
+                    {globalStats.correctOrMastered}
+                  </strong>{' '}
+                  / {globalStats.total} (
+                  {Math.round(
+                    (globalStats.correctOrMastered / globalStats.total) * 100
+                  )}
+                  %)
+                </span>
+                <span>·</span>
+                <span className="font-mono tabular-nums">
+                  Ошибок:{' '}
+                  <strong className="text-rose-600 dark:text-rose-400">
+                    {globalStats.mistakes}
+                  </strong>
+                </span>
+                <span>·</span>
+                <span className="font-mono tabular-nums">
+                  В избранном:{' '}
+                  <strong className="text-amber-600 dark:text-amber-400">
+                    {globalStats.bookmarked}
+                  </strong>
+                </span>
+              </div>
+
+              {/* Progress Bar */}
+              <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                <div
+                  className="bg-emerald-500 h-full transition-all duration-300"
+                  style={{
+                    width: `${(globalStats.correctOrMastered / globalStats.total) * 100}%`,
+                  }}
+                />
+                <div
+                  className="bg-rose-500 h-full transition-all duration-300"
+                  style={{
+                    width: `${(globalStats.mistakes / globalStats.total) * 100}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Right Workspace Controls */}
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {isUserAdmin(currentUser) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSession(null);
+                    setActiveTab(
+                      activeTab === 'admin_users' ? 'test' : 'admin_users'
+                    );
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    activeTab === 'admin_users'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>База аккаунтов (Экспорт)</span>
+                </button>
+              )}
+
+              {globalStats.mistakes > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveSession({
+                      mode: 'mistakes',
+                      title: 'Работа над ошибками',
+                      subtitle: `Вопросов, в которых была допущена ошибка: ${mistakeQuestions.length}`,
+                      initialQuestions: mistakeQuestions,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Исправить ошибки ({globalStats.mistakes})</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setDarkMode((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                title="Переключить тему оформления"
+              >
+                {darkMode ? (
+                  <>
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Светлая</span>
+                  </>
+                ) : (
+                  <>
+                    <Moon className="w-3.5 h-3.5 text-slate-600" />
+                    <span>Тёмная</span>
+                  </>
+                )}
+              </button>
+
+              {!confirmResetOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                  title="Сбросить статистику обучения"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2.5 py-1 text-xs">
+                  <span className="text-rose-800 dark:text-rose-200 font-medium">
+                    Сбросить прогресс?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetAllProgress}
+                    className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold cursor-pointer"
+                  >
+                    Да
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetOpen(false)}
+                    className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* TAB 1: MAIN PAGE — RANDOM TEST FROM EACH OF THE 26 SECTIONS */}
+          {activeTab === 'test' && (
+            <div className="space-y-6">
+              {/* Hero Random Test Card */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6">
+                <div className="space-y-2 max-w-2xl">
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                    <Shuffle className="w-4 h-4" />
+                    <span>Генератор комплексного тестирования · 26 тем</span>
+                  </div>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
+                    Тест со случайными вопросами из каждого раздела
+                  </h1>
+                  <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+                    При каждом запуске система формирует новый вариант теста, выбирая
+                    случайным образом по одному вопросу из всех{' '}
+                    <strong>26 тематических разделов</strong> курса (26 вопросов). К
+                    каждому ответу и ошибке даётся развёрнутый комментарий по конспекту
+                    лекций, ПУЭ и ГОСТ.
+                  </p>
+                </div>
+
+                {/* Test Parameters Checkboxes */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={prioritizeUnlearnedInTest}
+                      onChange={(e) =>
+                        setPrioritizeUnlearnedInTest(e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
+                    />
+                    <div className="text-xs sm:text-sm">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        Приоритет новым и ошибочным вопросам
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
+                        В каждом разделе сначала выбираются вопросы, на которые вы ещё не
+                        отвечали или где допускали ошибку
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={shuffleSectionsInTest}
+                      onChange={(e) =>
+                        setShuffleSectionsInTest(e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
+                    />
+                    <div className="text-xs sm:text-sm">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        Перемешать порядок разделов
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
+                        Подавать вопросы в случайном порядке тем (по умолчанию идут от 1-го
+                        к 26-му разделу)
+                      </div>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Launch Button */}
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => startRandomCrossSectionTest()}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm sm:text-base font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Начать тест (26 вопросов · по 1 из каждого раздела)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Overview of the 26 Sections Included in the Random Test */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                    Охват разделов в тесте (26 тем)
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('sections')}
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Перейти к изучению по разделам →
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {SECTIONS.map((sec) => {
+                    const secQs = getQuestionsBySection(sec.id);
+                    const solvedCount = secQs.filter(
+                      (q) =>
+                        progressMap[q.id]?.status === 'correct' ||
+                        progressMap[q.id]?.status === 'mastered'
+                    ).length;
+                    const mistakeCount = secQs.filter(
+                      (q) => progressMap[q.id]?.status === 'mistake'
+                    ).length;
+
+                    return (
+                      <div
+                        key={sec.id}
+                        onClick={() => startSectionSession(sec.id, false)}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                            <span className="font-mono text-blue-600 dark:text-blue-400 mr-1">
+                              {sec.id}.
+                            </span>
+                            {sec.shortTag}
+                          </div>
+                          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                            {solvedCount}/{sec.questionCount}
+                          </span>
+                        </div>
+
+                        <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                          <div
+                            className="bg-emerald-500 h-full"
+                            style={{
+                              width: `${(solvedCount / sec.questionCount) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="bg-rose-500 h-full"
+                            style={{
+                              width: `${(mistakeCount / sec.questionCount) * 100}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: BY SECTIONS (26 РАЗДЕЛОВ КОНСПЕКТА) */}
+          {activeTab === 'sections' && (
+            <div className="space-y-5">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
+                  Обучение по 26 тематическим разделам курса
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+                  Проходите темы последовательно по конспекту лекций — к каждому
+                  вопросу приведена ссылка на страницу лекции, пункт ПУЭ или ГОСТ
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {SECTIONS.map((sec) => {
+                  const secQs = getQuestionsBySection(sec.id);
+                  const solvedCount = secQs.filter(
+                    (q) =>
+                      progressMap[q.id]?.status === 'correct' ||
+                      progressMap[q.id]?.status === 'mastered'
+                  ).length;
+                  const mistakeCount = secQs.filter(
+                    (q) => progressMap[q.id]?.status === 'mistake'
+                  ).length;
+                  const unlearnedCount = secQs.length - solvedCount;
+
+                  return (
+                    <div
+                      key={sec.id}
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-3">
+                          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                            <span className="font-mono text-blue-600 dark:text-blue-400 mr-1.5">
+                              {sec.id}.
+                            </span>
+                            {sec.title}
+                          </h2>
+                          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                            {solvedCount}/{sec.questionCount}
+                          </span>
+                        </div>
+
+                        <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                          <div
+                            className="bg-emerald-500 h-full"
+                            style={{
+                              width: `${(solvedCount / sec.questionCount) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="bg-rose-500 h-full"
+                            style={{
+                              width: `${(mistakeCount / sec.questionCount) * 100}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          Вопросов: <strong>{sec.questionCount}</strong>
+                          {mistakeCount > 0 && (
+                            <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                              {' '}
+                              · Ошибок: {mistakeCount}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {unlearnedCount > 0 && unlearnedCount < sec.questionCount && (
+                            <button
+                              type="button"
+                              onClick={() => startSectionSession(sec.id, true)}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                            >
+                              Неизученные ({unlearnedCount})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => startSectionSession(sec.id, false)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
+                          >
+                            <Play className="w-3 h-3" />
+                            <span>Учить раздел</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: MISTAKES (РАБОТА НАД ОШИБКАМИ) */}
+          {activeTab === 'mistakes' && (
+            <div className="space-y-5">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
+                    Работа над ошибками ({mistakeQuestions.length})
+                  </h1>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                    Сюда автоматически попадают все вопросы, в которых вы ошиблись при
+                    прохождении тестов или разделов. Ответьте на вопрос правильно в режиме
+                    отработки, чтобы закрыть ошибку.
+                  </p>
+                </div>
+
+                {mistakeQuestions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveSession({
+                        mode: 'mistakes',
+                        title: 'Тренировка: Работа над ошибками',
+                        subtitle: `Вопросов к исправлению: ${mistakeQuestions.length}`,
+                        initialQuestions: mistakeQuestions,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4" />
+                    <span>Отработать все ошибки ({mistakeQuestions.length})</span>
+                  </button>
+                )}
+              </div>
+
+              {mistakeQuestions.length === 0 ? (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    У вас нет неотработанных ошибок!
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                    Начните проходить случайный тест на главной странице или любой
+                    тематический раздел — если вы допустите ошибку, вопрос вместе с
+                    подробным разбором появится здесь.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {mistakeQuestions.map((q) => {
+                    const sec = SECTIONS.find((s) => s.id === q.sectionId);
+                    const isBookmarked = Boolean(progressMap[q.id]?.bookmarked);
+                    return (
+                      <div
+                        key={q.id}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2">
+                          <div>
+                            <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
+                              Вопрос {q.id}
+                            </span>{' '}
+                            · Раздел {q.sectionId} ({sec?.shortTag}) ·{' '}
+                            <span>{q.sourceRef}</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                              Правильный ответ:{' '}
+                              {q.type === 'order'
+                                ? q.correctAnswers.join(' → ')
+                                : q.correctAnswers.join(', ')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleBookmark(q.id)}
+                              className={`inline-flex items-center gap-1 text-xs font-medium cursor-pointer ${
+                                isBookmarked
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              <Bookmark
+                                className="w-4 h-4"
+                                fill={isBookmarked ? 'currentColor' : 'none'}
+                              />
+                            </button>
+                          </div>
+                        </div>
+
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                          {q.text}
+                        </h3>
+
+                        {q.figure && (
+                          <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 flex justify-center">
+                            <img
+                              src={q.figure}
+                              alt={q.figureCaption || `Схема к вопросу ${q.id}`}
+                              className="max-h-52 w-auto object-contain bg-white p-1.5 rounded"
+                            />
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5 text-sm">
+                          {q.options.map((opt) => {
+                            const isRight = q.correctAnswers.includes(opt.id);
+                            return (
+                              <div
+                                key={opt.id}
+                                className={`px-3 py-2 rounded-lg border ${
+                                  isRight
+                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
+                                    : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <span className="font-mono font-bold mr-1.5">
+                                  {opt.id})
+                                </span>
+                                {opt.text}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                          <strong className="text-slate-900 dark:text-slate-100">
+                            Разбор по конспекту ({q.sourceRef}):{' '}
+                          </strong>
+                          {q.explanation}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: BOOKMARKS (ИЗБРАННЫЕ ВОПРОСЫ) */}
+          {activeTab === 'bookmarks' && (
+            <div className="space-y-5">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
+                    Избранные вопросы ({bookmarkedQuestions.length})
+                  </h1>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                    Вопросы, которые вы отметили закладкой для быстрого повторения и
+                    закрепления перед зачётом или экзаменом.
+                  </p>
+                </div>
+
+                {bookmarkedQuestions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveSession({
+                        mode: 'bookmarks',
+                        title: 'Тренировка по избранным вопросам',
+                        subtitle: `Вопросов в избранном: ${bookmarkedQuestions.length}`,
+                        initialQuestions: bookmarkedQuestions,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4" />
+                    <span>Решать избранное ({bookmarkedQuestions.length})</span>
+                  </button>
+                )}
+              </div>
+
+              {bookmarkedQuestions.length === 0 ? (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
+                  <Bookmark className="w-10 h-10 text-amber-500 mx-auto" />
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    Список избранных вопросов пока пуст
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                    Нажимайте кнопку «В избранное» в правом верхнем углу карточки любого
+                    вопроса во время прохождения теста, раздела или марафона.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {bookmarkedQuestions.map((q) => {
+                    const sec = SECTIONS.find((s) => s.id === q.sectionId);
+                    return (
+                      <div
+                        key={q.id}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2">
+                          <div>
+                            <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                              Вопрос {q.id}
+                            </span>{' '}
+                            · Раздел {q.sectionId} ({sec?.shortTag}) ·{' '}
+                            <span>{q.sourceRef}</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                              Правильный ответ:{' '}
+                              {q.type === 'order'
+                                ? q.correctAnswers.join(' → ')
+                                : q.correctAnswers.join(', ')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleBookmark(q.id)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:opacity-80 cursor-pointer"
+                              title="Убрать из избранного"
+                            >
+                              <Bookmark className="w-4 h-4" fill="currentColor" />
+                              <span>Убрать</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                          {q.text}
+                        </h3>
+
+                        {q.figure && (
+                          <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 flex justify-center">
+                            <img
+                              src={q.figure}
+                              alt={q.figureCaption || `Схема к вопросу ${q.id}`}
+                              className="max-h-52 w-auto object-contain bg-white p-1.5 rounded"
+                            />
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5 text-sm">
+                          {q.options.map((opt) => {
+                            const isRight = q.correctAnswers.includes(opt.id);
+                            return (
+                              <div
+                                key={opt.id}
+                                className={`px-3 py-2 rounded-lg border ${
+                                  isRight
+                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
+                                    : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <span className="font-mono font-bold mr-1.5">
+                                  {opt.id})
+                                </span>
+                                {opt.text}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                          <strong className="text-slate-900 dark:text-slate-100">
+                            Разбор по конспекту ({q.sourceRef}):{' '}
+                          </strong>
+                          {q.explanation}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: MARATHON 417 & SPECIALIZED DRILLS */}
+          {activeTab === 'marathon' && (
+            <div className="space-y-5">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
+                  Марафон 417 и специализированные тренажёры
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+                  Интенсивные режимы для полной проверки знаний перед экзаменом по
+                  Электроэнергетическим системам и сетям
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Card 1: Full 417 Sequential Marathon */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold text-sm">
+                      <Layers className="w-4 h-4" />
+                      <span>Классический марафон (1.1 → 26.12)</span>
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Все 417 вопросов по порядку
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      Последовательное прохождение всей базы оценочных материалов от 1-го
+                      до 26-го раздела с мгновенным комментарием к каждому ответу.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveSession({
+                        mode: 'marathon',
+                        title: 'Марафон 417 (по порядку разделов)',
+                        subtitle: 'Все 417 вопросов курса от 1.1 до 26.12',
+                        initialQuestions: ALL_QUESTIONS,
+                      })
+                    }
+                    className="w-full py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
+                  >
+                    Начать полный марафон (417 вопросов)
+                  </button>
+                </div>
+
+                {/* Card 2: Shuffled 417 Marathon */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold text-sm">
+                      <Shuffle className="w-4 h-4" />
+                      <span>Случайный порядок</span>
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Перемешанный марафон (417 вопросов)
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      Исключает механическое запоминание порядка номеров — вопросы из всех
+                      26 разделов подаются в случайной последовательности.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shuffled = [...ALL_QUESTIONS].sort(
+                        () => Math.random() - 0.5
+                      );
+                      setActiveSession({
+                        mode: 'marathon',
+                        title: 'Марафон 417 (случайный порядок)',
+                        subtitle: 'Все 417 вопросов в перемешанном порядке',
+                        initialQuestions: shuffled,
+                      });
+                    }}
+                    className="w-full py-2.5 rounded-lg text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
+                  >
+                    Запустить перемешанный марафон
+                  </button>
+                </div>
+
+                {/* Card 3: Only Questions with Figures & Schemes */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold text-sm">
+                      <ImageIcon className="w-4 h-4" />
+                      <span>Графики, схемы замещения и P-Q-диаграммы</span>
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Тренажёр по рисункам и схемам (
+                      {ALL_QUESTIONS.filter((q) => q.figure).length} вопр.)
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      Все вопросы с графиками нагрузок, моментами машин, P-Q-диаграммой
+                      генератора, схемами включения КУ и кривыми потерь.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const figQs = ALL_QUESTIONS.filter((q) => q.figure);
+                      setActiveSession({
+                        mode: 'marathon',
+                        title: 'Тренажёр по графикам и схемам',
+                        subtitle: `Вопросы с иллюстрациями из PDF: ${figQs.length} шт.`,
+                        initialQuestions: figQs,
+                      });
+                    }}
+                    className="w-full py-2.5 rounded-lg text-sm font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
+                  >
+                    Тренировать вопросы со схемами
+                  </button>
+                </div>
+
+                {/* Card 4: Hard Multiple-Choice & Ordering Questions */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400 font-semibold text-sm">
+                      <CheckSquare className="w-4 h-4" />
+                      <span>Сложные вопросы с несколькими ответами</span>
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Множественный выбор и ранжирование (
+                      {
+                        ALL_QUESTIONS.filter(
+                          (q) => q.type === 'multiple' || q.type === 'order'
+                        ).length
+                      }{' '}
+                      вопр.)
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      Вопросы, где чаще всего теряют баллы: выбор нескольких правильных
+                      вариантов из 4–14 пунктов и ранжирование мощностей (9.7–9.10).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const multiQs = ALL_QUESTIONS.filter(
+                        (q) => q.type === 'multiple' || q.type === 'order'
+                      );
+                      setActiveSession({
+                        mode: 'marathon',
+                        title: 'Тренажёр: Множественный выбор и порядок',
+                        subtitle: `Сложные вопросы: ${multiQs.length} шт.`,
+                        initialQuestions: multiQs,
+                      });
+                    }}
+                    className="w-full py-2.5 rounded-lg text-sm font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
+                  >
+                    Тренировать сложные вопросы
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: ADMIN USERS DIRECTORY & EXPORT */}
+          {activeTab === 'admin_users' && isUserAdmin(currentUser) && (
+            <AdminUsersView
+              totalQuestionsCount={ALL_QUESTIONS.length}
+              onEnsureSync={handleForceCloudSync}
+            />
+          )}
+        </main>
+      )}
+
+      {/* Account Registration, Login & Cloud Sync Modal */}
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        currentUser={currentUser}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        onForceSync={handleForceCloudSync}
+        onOpenAdminUsers={() => {
+          setActiveSession(null);
+          setActiveTab('admin_users');
+        }}
+        onUserUpdated={() => {
+          if (!auth.currentUser) {
+            previousUidRef.current = null;
+            clearLocalSessionStateOnSignOut();
+            setCurrentUser(null);
+            if (activeTab === 'admin_users') {
+              setActiveTab('test');
+            }
+          } else {
+            setCurrentUser({ ...auth.currentUser });
+          }
+        }}
+      />
+    </div>
+  );
+}

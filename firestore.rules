@@ -1,0 +1,225 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 & Phase 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'akimovzont@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Pillar 2: Validation Blueprint for UserProgress (synced with firebase-blueprint.json)
+    function isValidUserProgress(data) {
+      return data.keys().hasAll([
+          'userId',
+          'displayName',
+          'questionsProgress',
+          'ticketsProgress',
+          'solvedCount',
+          'mistakesCount',
+          'passedTicketsCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'questionsProgress',
+          'ticketsProgress',
+          'solvedCount',
+          'mistakesCount',
+          'passedTicketsCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.questionsProgress is map
+        && data.questionsProgress.size() <= 500
+        && data.ticketsProgress is map
+        && data.ticketsProgress.size() <= 30
+        && data.solvedCount is int
+        && data.solvedCount >= 0
+        && data.solvedCount <= 500
+        && data.mistakesCount is int
+        && data.mistakesCount >= 0
+        && data.mistakesCount <= 500
+        && data.passedTicketsCount is int
+        && data.passedTicketsCount >= 0
+        && data.passedTicketsCount <= 25
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isSyncProgressUpdateAction() {
+      return incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'questionsProgress',
+          'ticketsProgress',
+          'solvedCount',
+          'mistakesCount',
+          'passedTicketsCount',
+          'updatedAt'
+        ]);
+    }
+
+    // Pillar 2 & 6: Validation Blueprint for Isolated UserAccount Directory
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'userId',
+          'email',
+          'displayName',
+          'authProvider',
+          'solvedCount',
+          'mistakesCount',
+          'bookmarkedCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'email',
+          'displayName',
+          'authProvider',
+          'solvedCount',
+          'mistakesCount',
+          'bookmarkedCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.email == request.auth.token.email
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.authProvider is string
+        && data.authProvider.size() >= 1
+        && data.authProvider.size() <= 50
+        && data.solvedCount is int
+        && data.solvedCount >= 0
+        && data.solvedCount <= 500
+        && data.mistakesCount is int
+        && data.mistakesCount >= 0
+        && data.mistakesCount <= 500
+        && data.bookmarkedCount is int
+        && data.bookmarkedCount >= 0
+        && data.bookmarkedCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isSyncAccountUpdateAction() {
+      return incoming().userId == existing().userId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'authProvider',
+          'solvedCount',
+          'mistakesCount',
+          'bookmarkedCount',
+          'updatedAt'
+        ]);
+    }
+
+    // Collection: /admins/{adminId}
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Collection: /userProgress/{userId}
+    match /userProgress/{userId} {
+      allow get: if (isSignedIn() && isValidId(userId) && request.auth.uid == userId)
+        || (isAdmin() && isValidId(userId));
+      allow list: if isBootstrappedAdmin()
+        || (isVerifiedUser() && existing().userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProgress(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProgress(incoming())
+        && (
+          isAdmin()
+          || (request.auth.uid == userId && isSyncProgressUpdateAction())
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Collection: /userAccounts/{userId} (PII-isolated directory for owner & admin)
+    match /userAccounts/{userId} {
+      allow get: if (isSignedIn() && isValidId(userId) && request.auth.uid == userId)
+        || (isAdmin() && isValidId(userId));
+      allow list: if isBootstrappedAdmin()
+        || (isVerifiedUser() && existing().userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserAccount(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserAccount(incoming())
+        && (
+          isAdmin()
+          || (request.auth.uid == userId && isSyncAccountUpdateAction())
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isAdmin());
+    }
+  }
+}

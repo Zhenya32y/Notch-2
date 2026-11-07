@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Stores a user's synchronized learning progress across all 417 questions and 21 exam tickets without storing PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The authenticated Firebase user UID who owns this progress record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name or nickname shown in the profile.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "questionsProgress": {
+          "type": "object",
+          "description": "Native map of questionId (e.g. '1.1') to progress status, attempts, streak, and bookmark state."
+        },
+        "ticketsProgress": {
+          "type": "object",
+          "description": "Native map of ticketId ('1' to '21') to ticket completion record."
+        },
+        "solvedCount": {
+          "type": "integer",
+          "description": "Total number of questions solved or mastered (0 to 500)."
+        },
+        "mistakesCount": {
+          "type": "integer",
+          "description": "Total number of active mistake questions (0 to 500)."
+        },
+        "passedTicketsCount": {
+          "type": "integer",
+          "description": "Total number of passed exam tickets (0 to 25)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile progress document was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile progress document was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "questionsProgress",
+        "ticketsProgress",
+        "solvedCount",
+        "mistakesCount",
+        "passedTicketsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Isolated PII and account summary record accessible only to the account owner and the administrator.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The authenticated Firebase user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address from Firebase Auth token.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Authentication provider identifier (e.g. 'password' or 'google.com').",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "solvedCount": {
+          "type": "integer",
+          "description": "Total number of solved/mastered questions (0 to 500)."
+        },
+        "mistakesCount": {
+          "type": "integer",
+          "description": "Total number of active mistake questions (0 to 500)."
+        },
+        "bookmarkedCount": {
+          "type": "integer",
+          "description": "Total number of bookmarked questions (0 to 500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account record was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "authProvider",
+        "solvedCount",
+        "mistakesCount",
+        "bookmarkedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator lookup document.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/userProgress/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProgress"
+      },
+      "description": "Per-user learning and exam progress document indexed by the user's UID."
+    },
+    "/userAccounts/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "Isolated PII and account summary directory accessible only to the owner and administrator."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Read-only administrator registry."
+    }
+  }
+}

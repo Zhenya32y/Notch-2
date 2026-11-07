@@ -1,0 +1,668 @@
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
+  signOut,
+  User,
+} from 'firebase/auth';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  setDoc,
+  updateDoc,
+  onSnapshot,
+  serverTimestamp,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { TicketAttemptRecord, UserQuestionProgress } from '../types/quiz';
+
+const app = initializeApp(firebaseConfig);
+
+// Configure Long Polling + Persistent Cache so Firestore works reliably behind proxies/ISPs
+try {
+  initializeFirestore(
+    app,
+    {
+      experimentalForceLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  // Already initialized
+}
+
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const ADMIN_EMAIL = 'akimovzont@gmail.com';
+const LOCAL_ACCOUNTS_MIRROR_KEY = 'eesis_accounts_mirror_v1';
+
+export function isUserAdmin(user: User | null | undefined): boolean {
+  return Boolean(
+    user &&
+      user.email &&
+      user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+  );
+}
+
+export interface UserAccountRecord {
+  userId: string;
+  email: string;
+  displayName: string;
+  authProvider: string;
+  solvedCount: number;
+  mistakesCount: number;
+  bookmarkedCount: number;
+  createdAtMs: number | null;
+  updatedAtMs: number | null;
+}
+
+export function loadLocalAccountsMirror(): Record<string, UserAccountRecord> {
+  try {
+    const raw = localStorage.getItem(LOCAL_ACCOUNTS_MIRROR_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function upsertLocalAccountMirror(record: UserAccountRecord): void {
+  try {
+    const current = loadLocalAccountsMirror();
+    const existing = current[record.userId];
+    current[record.userId] = {
+      ...record,
+      createdAtMs: existing?.createdAtMs || record.createdAtMs || Date.now(),
+      updatedAtMs: record.updatedAtMs || Date.now(),
+    };
+    localStorage.setItem(LOCAL_ACCOUNTS_MIRROR_KEY, JSON.stringify(current));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function isOfflineFirestoreError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes('unavailable') ||
+    msg.includes('network-request-failed')
+  );
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// Validate connection to Firestore on boot
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('the client is offline')
+    ) {
+      console.warn('Firestore is currently operating in offline cache mode.');
+    }
+  }
+}
+testConnection();
+
+// Validation constants synced verbatim with firebase-blueprint.json & firestore.rules
+export const USER_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
+export const MAX_USER_ID_LENGTH = 128;
+export const MAX_DISPLAY_NAME_LENGTH = 100;
+export const MAX_QUESTIONS_MAP_SIZE = 500;
+export const MAX_TICKETS_MAP_SIZE = 30;
+
+export function sanitizeDisplayName(rawName?: string | null, email?: string | null): string {
+  const base = (rawName || email?.split('@')[0] || 'Студент ЭЭСиС').trim();
+  if (base.length === 0) return 'Студент ЭЭСиС';
+  return base.slice(0, MAX_DISPLAY_NAME_LENGTH);
+}
+
+export function sanitizeAuthProvider(user: User): string {
+  const rawProvider = user.providerData?.[0]?.providerId || 'password';
+  return rawProvider.slice(0, 50) || 'password';
+}
+
+export function sanitizeQuestionsProgressMap(
+  map: Record<string, UserQuestionProgress>
+): Record<string, UserQuestionProgress> {
+  const entries = Object.entries(map).slice(0, MAX_QUESTIONS_MAP_SIZE);
+  const cleaned: Record<string, UserQuestionProgress> = {};
+  for (const [key, val] of entries) {
+    if (!val || typeof val !== 'object') continue;
+    cleaned[key] = {
+      questionId: String(val.questionId || key).slice(0, 20),
+      status: val.status || 'unseen',
+      attempts: Math.max(0, Math.min(10000, Math.trunc(Number(val.attempts) || 0))),
+      correctStreak: Math.max(0, Math.min(10000, Math.trunc(Number(val.correctStreak) || 0))),
+      bookmarked: Boolean(val.bookmarked),
+      ...(val.lastAnsweredAt ? { lastAnsweredAt: Number(val.lastAnsweredAt) } : {}),
+      ...(val.lastMistakeAt ? { lastMistakeAt: Number(val.lastMistakeAt) } : {}),
+    };
+  }
+  return cleaned;
+}
+
+export function sanitizeTicketsProgressMap(
+  map: Record<number, TicketAttemptRecord>
+): Record<string, TicketAttemptRecord> {
+  const entries = Object.entries(map).slice(0, MAX_TICKETS_MAP_SIZE);
+  const cleaned: Record<string, TicketAttemptRecord> = {};
+  for (const [key, val] of entries) {
+    if (!val || typeof val !== 'object') continue;
+    cleaned[String(key)] = {
+      ticketId: Math.max(1, Math.min(30, Math.trunc(Number(val.ticketId) || Number(key) || 1))),
+      completedAt: Number(val.completedAt) || Date.now(),
+      passed: Boolean(val.passed),
+      score: Math.max(0, Math.min(50, Math.trunc(Number(val.score) || 0))),
+      totalQuestions: Math.max(1, Math.min(50, Math.trunc(Number(val.totalQuestions) || 20))),
+      mistakesCount: Math.max(0, Math.min(50, Math.trunc(Number(val.mistakesCount) || 0))),
+      timeSpentSec: Math.max(0, Math.min(86400, Math.trunc(Number(val.timeSpentSec) || 0))),
+    };
+  }
+  return cleaned;
+}
+
+/**
+ * Merges local progress with cloud progress so the user never loses solved questions
+ * when logging in from a new device.
+ */
+export function mergeQuestionProgressMaps(
+  localMap: Record<string, UserQuestionProgress>,
+  cloudMap: Record<string, UserQuestionProgress>
+): Record<string, UserQuestionProgress> {
+  const merged: Record<string, UserQuestionProgress> = { ...cloudMap };
+
+  for (const [qId, localItem] of Object.entries(localMap)) {
+    const cloudItem = merged[qId];
+    if (!cloudItem) {
+      merged[qId] = localItem;
+      continue;
+    }
+
+    const localTime = localItem.lastAnsweredAt || 0;
+    const cloudTime = cloudItem.lastAnsweredAt || 0;
+    const newer = localTime >= cloudTime ? localItem : cloudItem;
+
+    merged[qId] = {
+      ...newer,
+      attempts: Math.max(localItem.attempts || 0, cloudItem.attempts || 0),
+      bookmarked: Boolean(localItem.bookmarked || cloudItem.bookmarked),
+    };
+  }
+
+  return merged;
+}
+
+export function mergeTicketRecordsMaps(
+  localTickets: Record<number, TicketAttemptRecord>,
+  cloudTicketsRaw: Record<string, TicketAttemptRecord>
+): Record<number, TicketAttemptRecord> {
+  const merged: Record<number, TicketAttemptRecord> = {};
+
+  for (const [k, v] of Object.entries(cloudTicketsRaw || {})) {
+    const numKey = Number(k);
+    if (!Number.isNaN(numKey) && v) {
+      merged[numKey] = v;
+    }
+  }
+
+  for (const [k, localRec] of Object.entries(localTickets || {})) {
+    const numKey = Number(k);
+    const existing = merged[numKey];
+    if (!existing) {
+      merged[numKey] = localRec;
+    } else if (
+      (localRec.passed && !existing.passed) ||
+      (localRec.completedAt || 0) > (existing.completedAt || 0)
+    ) {
+      merged[numKey] = localRec;
+    }
+  }
+
+  return merged;
+}
+
+export async function saveUserProgressToCloud(
+  user: User,
+  progressMap: Record<string, UserQuestionProgress>,
+  ticketRecords: Record<number, TicketAttemptRecord>
+): Promise<void> {
+  if (
+    !user ||
+    !user.uid ||
+    user.uid.length > MAX_USER_ID_LENGTH ||
+    !USER_ID_REGEX.test(user.uid)
+  ) {
+    return;
+  }
+
+  const sanitizedQuestions = sanitizeQuestionsProgressMap(progressMap);
+  const sanitizedTickets = sanitizeTicketsProgressMap(ticketRecords);
+
+  let solvedCount = 0;
+  let mistakesCount = 0;
+  let bookmarkedCount = 0;
+  Object.values(sanitizedQuestions).forEach((p) => {
+    if (p.status === 'correct' || p.status === 'mastered') solvedCount++;
+    if (p.status === 'mistake') mistakesCount++;
+    if (p.bookmarked) bookmarkedCount++;
+  });
+
+  const boundedSolved = Math.min(500, solvedCount);
+  const boundedMistakes = Math.min(500, mistakesCount);
+  const boundedBookmarked = Math.min(500, bookmarkedCount);
+  const displayName = sanitizeDisplayName(user.displayName, user.email);
+  const authProvider = sanitizeAuthProvider(user);
+
+  // Always update local account mirror immediately (works even offline or before email verification)
+  if (user.email) {
+    upsertLocalAccountMirror({
+      userId: user.uid,
+      email: user.email,
+      displayName,
+      authProvider,
+      solvedCount: boundedSolved,
+      mistakesCount: boundedMistakes,
+      bookmarkedCount: boundedBookmarked,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    });
+  }
+
+  if (!user.emailVerified) {
+    return;
+  }
+
+  const docPath = `userProgress/${user.uid}`;
+  const docRef = doc(db, 'userProgress', user.uid);
+
+  const passedTicketsCount = Math.min(
+    25,
+    Object.values(sanitizedTickets).filter((t) => t.passed).length
+  );
+
+  let exists = false;
+  try {
+    const snap = await getDoc(docRef);
+    exists = snap.exists();
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) return;
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (!exists) {
+    try {
+      await setDoc(docRef, {
+        userId: user.uid,
+        displayName,
+        questionsProgress: sanitizedQuestions,
+        ticketsProgress: sanitizedTickets,
+        solvedCount: boundedSolved,
+        mistakesCount: boundedMistakes,
+        passedTicketsCount,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      if (isOfflineFirestoreError(error)) return;
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+    }
+  } else {
+    try {
+      await updateDoc(docRef, {
+        displayName,
+        questionsProgress: sanitizedQuestions,
+        ticketsProgress: sanitizedTickets,
+        solvedCount: boundedSolved,
+        mistakesCount: boundedMistakes,
+        passedTicketsCount,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      if (isOfflineFirestoreError(error)) return;
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  }
+
+  // Also sync isolated UserAccount directory record so the user & admin can view/export account info
+  if (user.email && user.email.length >= 3 && user.email.length <= 254) {
+    const accountPath = `userAccounts/${user.uid}`;
+    const accountRef = doc(db, 'userAccounts', user.uid);
+
+    let accountExists = false;
+    try {
+      const accSnap = await getDoc(accountRef);
+      accountExists = accSnap.exists();
+    } catch (error) {
+      if (isOfflineFirestoreError(error)) return;
+      handleFirestoreError(error, OperationType.GET, accountPath);
+    }
+
+    if (!accountExists) {
+      try {
+        await setDoc(accountRef, {
+          userId: user.uid,
+          email: user.email,
+          displayName,
+          authProvider,
+          solvedCount: boundedSolved,
+          mistakesCount: boundedMistakes,
+          bookmarkedCount: boundedBookmarked,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        if (isOfflineFirestoreError(error)) return;
+        handleFirestoreError(error, OperationType.CREATE, accountPath);
+      }
+    } else {
+      try {
+        await updateDoc(accountRef, {
+          displayName,
+          authProvider,
+          solvedCount: boundedSolved,
+          mistakesCount: boundedMistakes,
+          bookmarkedCount: boundedBookmarked,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        if (isOfflineFirestoreError(error)) return;
+        handleFirestoreError(error, OperationType.UPDATE, accountPath);
+      }
+    }
+  }
+}
+
+function extractTimestampMs(val: unknown): number | null {
+  if (!val || typeof val !== 'object') return null;
+  if ('toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if ('seconds' in val && typeof (val as { seconds: number }).seconds === 'number') {
+    return (val as { seconds: number }).seconds * 1000;
+  }
+  return null;
+}
+
+export function subscribeToAllUserAccountsForAdmin(
+  onData: (accounts: UserAccountRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  let unsubAccounts: (() => void) | null = null;
+  let unsubProgress: (() => void) | null = null;
+  let cancelled = false;
+
+  const accountsMap = new Map<string, UserAccountRecord>();
+  const progressMap = new Map<string, Partial<UserAccountRecord>>();
+
+  const emitMerged = () => {
+    if (cancelled) return;
+    const localMirror = loadLocalAccountsMirror();
+    const allUids = new Set<string>([
+      ...Object.keys(localMirror),
+      ...accountsMap.keys(),
+      ...progressMap.keys(),
+    ]);
+    if (auth.currentUser?.uid) {
+      allUids.add(auth.currentUser.uid);
+    }
+
+    const list: UserAccountRecord[] = [];
+
+    allUids.forEach((uid) => {
+      const acc = accountsMap.get(uid);
+      const prog = progressMap.get(uid);
+      const loc = localMirror[uid];
+      const isCurrentUser = auth.currentUser?.uid === uid;
+
+      if (acc) {
+        const mergedRecord: UserAccountRecord = {
+          ...acc,
+          solvedCount: Math.max(
+            acc.solvedCount,
+            prog?.solvedCount ?? 0,
+            loc?.solvedCount ?? 0
+          ),
+          mistakesCount: Math.max(
+            acc.mistakesCount,
+            prog?.mistakesCount ?? 0,
+            loc?.mistakesCount ?? 0
+          ),
+          bookmarkedCount: Math.max(
+            acc.bookmarkedCount,
+            prog?.bookmarkedCount ?? 0,
+            loc?.bookmarkedCount ?? 0
+          ),
+          updatedAtMs:
+            Math.max(
+              acc.updatedAtMs || 0,
+              prog?.updatedAtMs || 0,
+              loc?.updatedAtMs || 0
+            ) || Date.now(),
+          createdAtMs:
+            acc.createdAtMs || prog?.createdAtMs || loc?.createdAtMs || null,
+        };
+        upsertLocalAccountMirror(mergedRecord);
+        list.push(mergedRecord);
+      } else if (prog || loc || isCurrentUser) {
+        const email =
+          loc?.email ||
+          (isCurrentUser ? auth.currentUser?.email || '' : '') ||
+          prog?.email ||
+          'Скрыто (профиль до обновления)';
+        const displayName =
+          prog?.displayName ||
+          loc?.displayName ||
+          (isCurrentUser
+            ? sanitizeDisplayName(
+                auth.currentUser?.displayName,
+                auth.currentUser?.email
+              )
+            : 'Студент ЭЭСиС');
+        const authProvider =
+          loc?.authProvider ||
+          (isCurrentUser && auth.currentUser
+            ? sanitizeAuthProvider(auth.currentUser)
+            : 'email / google');
+
+        list.push({
+          userId: uid,
+          email,
+          displayName,
+          authProvider,
+          solvedCount: Math.max(prog?.solvedCount ?? 0, loc?.solvedCount ?? 0),
+          mistakesCount: Math.max(
+            prog?.mistakesCount ?? 0,
+            loc?.mistakesCount ?? 0
+          ),
+          bookmarkedCount: Math.max(
+            prog?.bookmarkedCount ?? 0,
+            loc?.bookmarkedCount ?? 0
+          ),
+          createdAtMs: prog?.createdAtMs ?? loc?.createdAtMs ?? Date.now(),
+          updatedAtMs: prog?.updatedAtMs ?? loc?.updatedAtMs ?? Date.now(),
+        });
+      }
+    });
+
+    list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+    onData(list);
+  };
+
+  // Emit cached/local records immediately so the UI never hangs waiting for network
+  emitMerged();
+
+  const startListeners = async () => {
+    try {
+      if (auth.currentUser) {
+        await auth.currentUser.reload();
+        await auth.currentUser.getIdToken(true);
+      }
+    } catch {
+      // ignore token refresh failure when offline
+    }
+    if (cancelled) return;
+
+    // Firestore security rules require email_verified == true for admin list queries
+    if (!auth.currentUser || !auth.currentUser.emailVerified) {
+      emitMerged();
+      return;
+    }
+
+    const accountsColRef = collection(db, 'userAccounts');
+    unsubAccounts = onSnapshot(
+      accountsColRef,
+      (snap) => {
+        accountsMap.clear();
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const uid = String(d.userId || docSnap.id);
+          accountsMap.set(uid, {
+            userId: uid,
+            email: String(d.email || ''),
+            displayName: String(d.displayName || 'Студент ЭЭСиС'),
+            authProvider: String(d.authProvider || 'password'),
+            solvedCount: Number(d.solvedCount) || 0,
+            mistakesCount: Number(d.mistakesCount) || 0,
+            bookmarkedCount: Number(d.bookmarkedCount) || 0,
+            createdAtMs: extractTimestampMs(d.createdAt),
+            updatedAtMs: extractTimestampMs(d.updatedAt),
+          });
+        });
+        emitMerged();
+      },
+      (error) => {
+        if (isOfflineFirestoreError(error)) {
+          emitMerged();
+          return;
+        }
+        if (onError) onError(error);
+        handleFirestoreError(error, OperationType.LIST, 'userAccounts');
+      }
+    );
+
+    const progressColRef = collection(db, 'userProgress');
+    unsubProgress = onSnapshot(
+      progressColRef,
+      (snap) => {
+        progressMap.clear();
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const uid = String(d.userId || docSnap.id);
+          const qMap = (d.questionsProgress || {}) as Record<
+            string,
+            UserQuestionProgress
+          >;
+          let bCount = 0;
+          Object.values(qMap).forEach((q) => {
+            if (q && q.bookmarked) bCount++;
+          });
+          progressMap.set(uid, {
+            userId: uid,
+            displayName: String(d.displayName || 'Студент ЭЭСиС'),
+            solvedCount: Number(d.solvedCount) || 0,
+            mistakesCount: Number(d.mistakesCount) || 0,
+            bookmarkedCount: bCount,
+            createdAtMs: extractTimestampMs(d.createdAt),
+            updatedAtMs: extractTimestampMs(d.updatedAt),
+          });
+        });
+        emitMerged();
+      },
+      () => {
+        // Ignore secondary progress list errors if accounts succeeded
+      }
+    );
+  };
+
+  startListeners();
+
+  return () => {
+    cancelled = true;
+    if (unsubAccounts) unsubAccounts();
+    if (unsubProgress) unsubProgress();
+  };
+}
+
+export {
+  signInWithPopup,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
+  signOut,
+  onSnapshot,
+  doc,
+};
+export type { User };

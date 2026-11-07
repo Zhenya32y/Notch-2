@@ -83,7 +83,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [answersMap, setAnswersMap] = useState<Record<string, QuestionAnswerState>>({});
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
-  const [instantSingleSubmit, setInstantSingleSubmit] = useState<boolean>(true);
   const [shuffleOptions, setShuffleOptions] = useState<boolean>(
     Boolean(session.shuffleOptions)
   );
@@ -350,9 +349,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
       if (currentQuestion.type === 'single') {
         setDraftSelection([optionId]);
-        if (instantSingleSubmit) {
-          submitCurrentAnswer([optionId]);
-        }
+        submitCurrentAnswer([optionId]);
       } else if (currentQuestion.type === 'multiple') {
         setDraftSelection((prev) =>
           prev.includes(optionId)
@@ -367,7 +364,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
         );
       }
     },
-    [currentQuestion, currentAnswerState, instantSingleSubmit, submitCurrentAnswer]
+    [currentQuestion, currentAnswerState, submitCurrentAnswer]
   );
 
   // Move item in order question
@@ -539,16 +536,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
             />
             <span>Перемешать варианты</span>
-          </label>
-
-          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 select-none cursor-pointer">
-            <input
-              type="checkbox"
-              checked={instantSingleSubmit}
-              onChange={(e) => setInstantSingleSubmit(e.target.checked)}
-              className="rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
-            />
-            <span>Ответ в 1 клик</span>
           </label>
 
           {isExamMode && (
@@ -932,9 +919,22 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                       )}
 
                       {isSubmitted && (
-                        <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          Ваш: {orderPosition !== -1 ? orderPosition + 1 : '—'} ·
-                          Норма: {expectedIndex + 1}
+                        <span
+                          className={`text-xs font-semibold px-2 py-0.5 rounded-md inline-flex items-center gap-1 ${
+                            isPositionRight
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
+                          }`}
+                        >
+                          {isPositionRight ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" /> Верный порядок
+                            </>
+                          ) : (
+                            <>
+                              <X className="w-3.5 h-3.5" /> Неверный порядок (норма: {expectedIndex + 1})
+                            </>
+                          )}
                         </span>
                       )}
 
@@ -964,38 +964,36 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               let statusLabel: React.ReactNode = null;
 
               if (revealAnswer) {
-                if (isSelected && isRightOption) {
-                  optionStyle =
-                    'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-500 dark:border-emerald-500/80';
-                  badgeStyle =
-                    'bg-emerald-600 text-white border-emerald-600';
+                if (isRightOption) {
+                  optionStyle = isSelected
+                    ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-500 dark:border-emerald-500/80'
+                    : 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-400 dark:border-emerald-600 border-dashed';
+                  badgeStyle = isSelected
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border-emerald-400';
                   statusLabel = (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
-                      <Check className="w-4 h-4" /> Верно выбрано
-                    </span>
-                  );
-                } else if (isSelected && !isRightOption) {
-                  optionStyle =
-                    'bg-rose-50/80 dark:bg-rose-950/35 border-rose-500 dark:border-rose-500/80';
-                  badgeStyle = 'bg-rose-600 text-white border-rose-600';
-                  statusLabel = (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 dark:text-rose-400 shrink-0">
-                      <X className="w-4 h-4" /> Ошибочный выбор
-                    </span>
-                  );
-                } else if (!isSelected && isRightOption) {
-                  optionStyle =
-                    'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-400 dark:border-emerald-600 border-dashed';
-                  badgeStyle =
-                    'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border-emerald-400';
-                  statusLabel = (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
-                      <Check className="w-4 h-4" /> Правильный ответ
+                      <Check className="w-4 h-4" /> Верный вариант
                     </span>
                   );
                 } else {
-                  optionStyle =
-                    'bg-white dark:bg-slate-900 border-slate-200/70 dark:border-slate-800/70 opacity-75';
+                  optionStyle = isSelected
+                    ? 'bg-rose-50/80 dark:bg-rose-950/35 border-rose-500 dark:border-rose-500/80'
+                    : 'bg-white dark:bg-slate-900 border-slate-200/70 dark:border-slate-800/70 opacity-75';
+                  badgeStyle = isSelected
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700';
+                  statusLabel = (
+                    <span
+                      className={`inline-flex items-center gap-1 text-xs shrink-0 ${
+                        isSelected
+                          ? 'font-semibold text-rose-700 dark:text-rose-400'
+                          : 'font-normal text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      <X className="w-4 h-4" /> Неверный вариант
+                    </span>
+                  );
                 }
               } else if (isSelected) {
                 optionStyle =
@@ -1070,20 +1068,22 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
           <div className="flex items-center gap-3">
             {!currentAnswerState?.submitted ? (
-              <button
-                type="button"
-                onClick={() => submitCurrentAnswer(draftSelection)}
-                disabled={
-                  draftSelection.length === 0 ||
-                  (currentQuestion.type === 'order' &&
-                    draftSelection.length < currentQuestion.options.length)
-                }
-                className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white transition-colors cursor-pointer"
-              >
-                {currentQuestion.type === 'order'
-                  ? `Подтвердить порядок (${draftSelection.length}/${currentQuestion.options.length})`
-                  : `Ответить (${draftSelection.length} выбр.)`}
-              </button>
+              currentQuestion.type !== 'single' && (
+                <button
+                  type="button"
+                  onClick={() => submitCurrentAnswer(draftSelection)}
+                  disabled={
+                    draftSelection.length === 0 ||
+                    (currentQuestion.type === 'order' &&
+                      draftSelection.length < currentQuestion.options.length)
+                  }
+                  className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white transition-colors cursor-pointer"
+                >
+                  {currentQuestion.type === 'order'
+                    ? `Подтвердить порядок (${draftSelection.length}/${currentQuestion.options.length})`
+                    : `Ответить (${draftSelection.length} выбр.)`}
+                </button>
+              )
             ) : (
               stats.unanswered > 0 && (
                 <button
@@ -1111,107 +1111,20 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 : 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/70'
             }`}
           >
-            {/* Status Header */}
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-slate-800">
-              <div className="flex items-start gap-2.5">
-                {currentAnswerState.isCorrect ? (
-                  <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                ) : (
-                  <XCircle className="w-6 h-6 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                )}
-                <div>
-                  <h3
-                    className={`text-base sm:text-lg font-bold ${
-                      currentAnswerState.isCorrect
-                        ? 'text-emerald-900 dark:text-emerald-200'
-                        : 'text-rose-900 dark:text-rose-200'
-                    }`}
-                  >
-                    {diagnosticReport.headline}
-                  </h3>
-                  <p className="text-sm text-slate-700 dark:text-slate-300 mt-0.5">
-                    {diagnosticReport.summaryReason}
-                  </p>
+            {/* Quick Result Indicator */}
+            <div className="flex items-center gap-2">
+              {currentAnswerState.isCorrect ? (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs sm:text-sm font-bold shadow-xs">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Верно</span>
                 </div>
-              </div>
-
-              <div className="text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5 text-slate-700 dark:text-slate-300 shrink-0">
-                Эталонный ключ:{' '}
-                <strong className="text-emerald-600 dark:text-emerald-400">
-                  {currentQuestion.type === 'order'
-                    ? currentQuestion.correctAnswers.join(' → ')
-                    : currentQuestion.correctAnswers.join(', ')}
-                </strong>
-              </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs sm:text-sm font-bold shadow-xs">
+                  <XCircle className="w-4 h-4" />
+                  <span>Ошибка</span>
+                </div>
+              )}
             </div>
-
-            {/* Option-by-Option Mistake Breakdown (shown whenever user made an error or in multiple/order questions) */}
-            {(!currentAnswerState.isCorrect ||
-              currentQuestion.type !== 'single') && (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <HelpCircle className="w-4 h-4 text-rose-500" />
-                  <span>Детальный разбор по пунктам ответа</span>
-                </h4>
-                <div className="space-y-2">
-                  {diagnosticReport.optionDiagnostics.map((diag, i) => {
-                    const isErrorItem =
-                      diag.kind === 'wrong_selected' ||
-                      diag.kind === 'correct_missed' ||
-                      diag.kind === 'order_mismatch';
-
-                    return (
-                      <div
-                        key={`${diag.optionId}-${i}`}
-                        className={`p-3 rounded-lg border text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                          isErrorItem
-                            ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80 text-rose-950 dark:text-rose-100'
-                            : 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-800/50 text-emerald-950 dark:text-emerald-100'
-                        }`}
-                      >
-                        <div className="space-y-0.5">
-                          <div className="font-semibold">
-                            {diag.kind === 'order_match' ||
-                            diag.kind === 'order_mismatch' ? (
-                              <span>
-                                Позиция {diag.positionIndex}: {diag.optionText}
-                              </span>
-                            ) : (
-                              <span>
-                                Вариант «{diag.optionId}) {diag.optionText}»
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs text-slate-600 dark:text-slate-300">
-                            {diag.note}
-                          </div>
-                        </div>
-
-                        <span
-                          className={`text-xs font-mono font-semibold shrink-0 ${
-                            diag.kind === 'wrong_selected'
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : diag.kind === 'correct_missed'
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : diag.kind === 'order_mismatch'
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        >
-                          {diag.kind === 'wrong_selected'
-                            ? '✕ Лишний выбор'
-                            : diag.kind === 'correct_missed'
-                            ? '! Не отмечено (пропущено)'
-                            : diag.kind === 'order_mismatch'
-                            ? `✕ Должно быть: ${diag.expectedOptionId}`
-                            : '✓ Верно'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             {/* Official Lecture & Normative Explanation from PDF */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">

@@ -6,9 +6,11 @@ import {
   Play,
   Image as ImageIcon,
   CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import { QuestionItem, UserQuestionProgress } from '../types/quiz';
 import { SECTIONS } from '../data/sections';
+import { isQuestionNotInLecture } from '../data/questions';
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -30,6 +32,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   const [query, setQuery] = useState<string>('');
   const [selectedSectionId, setSelectedSectionId] = useState<number>(0);
   const [onlyWithFigures, setOnlyWithFigures] = useState<boolean>(false);
+  const [onlyNotInLecture, setOnlyNotInLecture] = useState<boolean>(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -60,6 +63,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       if (onlyWithFigures && !item.figure) {
         return false;
       }
+      if (onlyNotInLecture && !isQuestionNotInLecture(item)) {
+        return false;
+      }
       if (!q) return true;
 
       if (item.id.toLowerCase().includes(q)) return true;
@@ -71,7 +77,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       }
       return false;
     });
-  }, [questions, query, selectedSectionId, onlyWithFigures]);
+  }, [questions, query, selectedSectionId, onlyWithFigures, onlyNotInLecture]);
 
   if (!isOpen) return null;
 
@@ -146,6 +152,17 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                 <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
                 <span>Только со схемами</span>
               </label>
+
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onlyNotInLecture}
+                  onChange={(e) => setOnlyNotInLecture(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-amber-600"
+                />
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                <span>Нет в лекции</span>
+              </label>
             </div>
 
             <div className="text-slate-500 dark:text-slate-400 font-mono">
@@ -179,12 +196,20 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                 >
                   {/* Header of Question Card */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                    <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
                         Вопрос {q.id}
-                      </span>{' '}
-                      · Раздел {q.sectionId} ({sec?.shortTag}) ·{' '}
+                      </span>
+                      <span>·</span>
+                      <span>Раздел {q.sectionId} ({sec?.shortTag})</span>
+                      <span>·</span>
                       <span>{q.sourceRef}</span>
+                      {isQuestionNotInLecture(q) && (
+                        <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                          <span>Нет в лекции</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-3">

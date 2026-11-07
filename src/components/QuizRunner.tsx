@@ -23,6 +23,7 @@ import {
   analyzeMistake,
   checkAnswerCorrectness,
   getPenaltyQuestions,
+  isQuestionNotInLecture,
 } from '../data/questions';
 import { SECTIONS } from '../data/sections';
 
@@ -609,6 +610,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             const isPenaltySlot =
               idx >= baseCount &&
               (session.mode === 'ticket_exam' || session.mode === 'ticket_train');
+            const notInLecture = isQuestionNotInLecture(q);
 
             let btnClasses =
               'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500';
@@ -638,14 +640,20 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               <button
                 key={`${q.id}-${idx}`}
                 onClick={() => setCurrentIndex(idx)}
-                title={`Вопрос ${idx + 1} (№ ${q.id})`}
-                className={`min-w-[2.25rem] h-8 px-1.5 rounded-md border text-xs font-mono tabular-nums inline-flex items-center justify-center gap-0.5 transition-all cursor-pointer ${btnClasses}`}
+                title={`Вопрос ${idx + 1} (№ ${q.id})${st?.submitted && notInLecture ? ' · Нет в лекции' : ''}`}
+                className={`relative min-w-[2.25rem] h-8 px-1.5 rounded-md border text-xs font-mono tabular-nums inline-flex items-center justify-center gap-0.5 transition-all cursor-pointer ${btnClasses}`}
               >
                 <span>{isPenaltySlot ? `+${idx - baseCount + 1}` : idx + 1}</span>
                 {statusSymbol && (
                   <span className="text-[10px] leading-none opacity-90">
                     {statusSymbol}
                   </span>
+                )}
+                {st?.submitted && notInLecture && (
+                  <span
+                    className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"
+                    title="Этого вопроса нет в конспекте лекций"
+                  />
                 )}
               </button>
             );
@@ -744,7 +752,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 ? `Несколько ответов (выберите все верные)`
                 : 'Установите правильную последовательность (1 → 4)'}
             </span>
-            {currentQuestion.hasWarning && (
+            {currentAnswerState?.submitted && isQuestionNotInLecture(currentQuestion) && (
+              <>
+                <span>·</span>
+                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>Нет в лекции</span>
+                </span>
+              </>
+            )}
+            {currentAnswerState?.submitted && currentQuestion.hasWarning && (
               <>
                 <span>·</span>
                 <span className="text-amber-600 dark:text-amber-400 font-medium inline-flex items-center gap-1">
@@ -1143,6 +1160,15 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   )
                 </span>
               </div>
+
+              {isQuestionNotInLecture(currentQuestion) && (
+                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Ответа нет в конспекте лекций:</strong> вопрос составлен по внешним нормативным документам или стандартам ({currentQuestion.sourceRef}).
+                  </div>
+                </div>
+              )}
 
               <p className="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">
                 {currentQuestion.explanation}

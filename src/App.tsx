@@ -32,6 +32,7 @@ import {
   QUESTIONS_BY_ID,
   getQuestionsBySection,
   generateRandomTestAcrossSections,
+  isQuestionNotInLecture,
 } from './data/questions';
 import { SECTIONS } from './data/sections';
 import {
@@ -1744,6 +1745,39 @@ export default function App() {
                     className="w-full py-2.5 rounded-lg text-sm font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
                   >
                     Тренировать сложные вопросы
+                  </button>
+                </div>
+
+                {/* Card 5: Questions Not from Lectures */}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4 md:col-span-2">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold text-sm">
+                      <AlertTriangle className="w-4 h-4" />
+                      <span>ПУЭ, ГОСТ и отраслевые стандарты</span>
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Вопросы не из лекций ({ALL_QUESTIONS.filter(isQuestionNotInLecture).length} вопр.)
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      Вопросы, ответов на которые нет напрямую в конспекте лекций: требования
+                      ПУЭ (категории надёжности, ПУЭ-6/7), ГОСТ 32144 на качество электроэнергии,
+                      географические шкалы напряжений РФ, статистика потерь и нормы проектирования.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const notInLectureQs = ALL_QUESTIONS.filter(isQuestionNotInLecture);
+                      setActiveSession({
+                        mode: 'marathon',
+                        title: 'Тренажёр: Вопросы не из лекций',
+                        subtitle: `Вопросы по ПУЭ, ГОСТ и нормативам: ${notInLectureQs.length} шт.`,
+                        initialQuestions: notInLectureQs,
+                      });
+                    }}
+                    className="w-full sm:w-auto self-start px-6 py-2.5 rounded-lg text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors cursor-pointer"
+                  >
+                    Тренировать вопросы не из лекций ({ALL_QUESTIONS.filter(isQuestionNotInLecture).length} вопросов)
                   </button>
                 </div>
               </div>

@@ -357,3 +357,11 @@ export function analyzeMistake(
     sectionTitle,
   };
 }
+
+export function isQuestionNotInLecture(question: QuestionItem): boolean {
+  return (
+    question.sourceType === 'external' ||
+    question.sourceType === 'ambiguous' ||
+    Boolean(question.hasWarning)
+  );
+}

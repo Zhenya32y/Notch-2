@@ -12,12 +12,14 @@ import {
   ExternalLink,
   KeyRound,
   Users,
+  ArrowUpRight,
 } from 'lucide-react';
 import {
   auth,
   googleProvider,
   FIREBASE_PROJECT_ID,
   signInWithPopup,
+  signInWithRedirect,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendEmailVerification,
@@ -59,14 +61,58 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [needsProviderEnableHelp, setNeedsProviderEnableHelp] =
     useState<boolean>(false);
+  const [popupErrorHint, setPopupErrorHint] = useState<boolean>(false);
+  const [networkErrorHint, setNetworkErrorHint] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
   const translateAuthError = (err: unknown): string => {
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
     const code =
-      typeof err === 'object' && err !== null && 'code' in err
+      (typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code: unknown }).code)
-        : '';
+        : '') ||
+      (rawMsg.includes('auth/network-request-failed') ||
+      rawMsg.includes('network-request-failed')
+        ? 'auth/network-request-failed'
+        : '') ||
+      (rawMsg.includes('auth/popup-closed-by-user')
+        ? 'auth/popup-closed-by-user'
+        : '') ||
+      (rawMsg.includes('auth/popup-blocked')
+        ? 'auth/popup-blocked'
+        : '') ||
+      (rawMsg.includes('auth/cancelled-popup-request')
+        ? 'auth/cancelled-popup-request'
+        : '') ||
+      (rawMsg.includes('auth/operation-not-allowed')
+        ? 'auth/operation-not-allowed'
+        : '') ||
+      (rawMsg.includes('auth/email-already-in-use')
+        ? 'auth/email-already-in-use'
+        : '') ||
+      (rawMsg.includes('auth/invalid-credential')
+        ? 'auth/invalid-credential'
+        : '') ||
+      (rawMsg.includes('auth/wrong-password')
+        ? 'auth/wrong-password'
+        : '') ||
+      (rawMsg.includes('auth/user-not-found')
+        ? 'auth/user-not-found'
+        : '') ||
+      (rawMsg.includes('auth/weak-password')
+        ? 'auth/weak-password'
+        : '') ||
+      (rawMsg.includes('auth/invalid-email')
+        ? 'auth/invalid-email'
+        : '') ||
+      (rawMsg.includes('auth/unauthorized-domain')
+        ? 'auth/unauthorized-domain'
+        : '') ||
+      (rawMsg.includes('auth/too-many-requests')
+        ? 'auth/too-many-requests'
+        : '');
+
     if (code === 'auth/operation-not-allowed') {
       setNeedsProviderEnableHelp(true);
       return 'Вход по паролю ещё не включён в настройках Firebase Console. Включите провайдер Email/Password по инструкции ниже или войдите через Google в 1 клик.';
@@ -88,7 +134,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return 'Укажите корректный адрес электронной почты.';
     }
     if (code === 'auth/popup-closed-by-user') {
-      return 'Окно авторизации было закрыто до завершения входа.';
+      setPopupErrorHint(true);
+      return 'Окно авторизации Google было закрыто до завершения входа. Браузер, блокировщик рекламы или мобильное ограничение могли закрыть окно. Попробуйте ещё раз или зарегистрируйтесь через форму по почте выше.';
+    }
+    if (code === 'auth/popup-blocked') {
+      setPopupErrorHint(true);
+      return 'Браузер заблокировал всплывающее окно Google. Разрешите всплывающие окна в адресной строке или воспользуйтесь регистрацией по почте выше (работает без окон).';
+    }
+    if (code === 'auth/cancelled-popup-request') {
+      setPopupErrorHint(true);
+      return 'Предыдущий запрос авторизации Google был отменён. Нажмите кнопку ещё раз.';
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+      return 'Аккаунт с такой почтой уже зарегистрирован другим способом. Войдите через форму Email и пароля выше.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return 'Данный домен пока не внесён в список доверенных в настройках Firebase Authentication. Воспользуйтесь регистрацией по Email и паролю выше.';
+    }
+    if (code === 'auth/network-request-failed') {
+      setNetworkErrorHint(true);
+      return 'Сетевая ошибка: нет соединения с сервером авторизации Google. Проверьте VPN или мобильную сеть (подробности и решения ниже).';
     }
     if (code === 'auth/too-many-requests') {
       return 'Слишком много попыток. Пожалуйста, подождите минуту и попробуйте снова.';
@@ -101,6 +166,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMessage(null);
     setInfoMessage(null);
     setNeedsProviderEnableHelp(false);
+    setPopupErrorHint(false);
+    setNetworkErrorHint(false);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
@@ -148,6 +215,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleGoogleSignIn = async () => {
     setErrorMessage(null);
     setInfoMessage(null);
+    setPopupErrorHint(false);
+    setNetworkErrorHint(false);
+
+    // If opened on bare networkstest.tech (without www.), redirect to www.networkstest.tech which is authorized in Firebase
+    if (
+      typeof window !== 'undefined' &&
+      window.location.hostname === 'networkstest.tech'
+    ) {
+      window.location.replace(
+        'https://www.networkstest.tech' +
+          window.location.pathname +
+          window.location.search +
+          window.location.hash
+      );
+      return;
+    }
+
     setLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
@@ -156,6 +240,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } catch (err) {
       setErrorMessage(translateAuthError(err));
     } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setErrorMessage(null);
+    setInfoMessage(null);
+    setLoading(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      setErrorMessage(translateAuthError(err));
       setLoading(false);
     }
   };
@@ -412,6 +508,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setMode('login');
                   setErrorMessage(null);
                   setInfoMessage(null);
+                  setPopupErrorHint(false);
+                  setNetworkErrorHint(false);
                 }}
                 className={`py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   mode === 'login'
@@ -427,6 +525,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setMode('register');
                   setErrorMessage(null);
                   setInfoMessage(null);
+                  setPopupErrorHint(false);
+                  setNetworkErrorHint(false);
                 }}
                 className={`py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   mode === 'register'
@@ -512,8 +612,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               )}
 
               {errorMessage && (
-                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 leading-relaxed font-medium">
                   {errorMessage}
+                </div>
+              )}
+
+              {/* Actionable guidance if network connection to Google Auth failed */}
+              {networkErrorHint && (
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-950 dark:text-amber-200 space-y-2.5">
+                  <div className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>Сервер Google временно недоступен — как решить:</span>
+                  </div>
+                  <p className="leading-relaxed text-[11px] sm:text-xs text-slate-700 dark:text-slate-300">
+                    Серверы аутентификации Google (<code className="px-1 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-mono text-[10px]">googleapis.com</code>) иногда блокируются или замедляются операторами связи в РФ, либо сбоит текущее VPN-соединение.
+                  </p>
+                  <ul className="list-disc list-inside space-y-1.5 text-[11px] sm:text-xs text-slate-700 dark:text-slate-300">
+                    <li>
+                      <strong>Если включён VPN</strong> (значок 🔑 в строке состояния): временно отключите его или переключите локацию/сервер.
+                    </li>
+                    <li>
+                      <strong>Если VPN выключен</strong>: наоборот, попробуйте включить надёжный VPN, если мобильный оператор блокирует доступ к Google.
+                    </li>
+                    <li>
+                      Переключитесь с мобильной сети на <strong>Wi-Fi</strong> (или наоборот).
+                    </li>
+                    <li>
+                      <strong>💡 Вы можете готовиться без аккаунта:</strong> Закройте это окно крестиком — все 417 вопросов, режим теста на 25 минут, статистика и ошибки уже сохраняются прямо в памяти вашего телефона!
+                    </li>
+                  </ul>
                 </div>
               )}
 
@@ -584,11 +711,68 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               type="button"
               disabled={loading}
               onClick={handleGoogleSignIn}
-              className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-2xs"
             >
-              <Mail className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <span>Продолжить через почту Google (1 клик)</span>
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                <path
+                  fill="#4285F4"
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                />
+              </svg>
+              <span>{loading ? 'Подключение к Google...' : 'Войти через аккаунт Google (1 клик)'}</span>
             </button>
+
+            {/* Popup Issue Explanation & Quick Recovery Card */}
+            {popupErrorHint ? (
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-2.5">
+                <div className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                  <span>Почему окно Google закрылось?</span>
+                </div>
+                <p className="leading-relaxed text-[11px] sm:text-xs text-slate-700 dark:text-slate-300">
+                  Встроенный браузер (Telegram / Safari на iPad и iPhone) закрывает всплывающие окна, либо вы зашли по адресу <code className="font-mono">networkstest.tech</code> без <code className="font-mono">www.</code>
+                </p>
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleGoogleRedirectSignIn}
+                    className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer text-center flex items-center justify-center gap-1.5"
+                  >
+                    <span>Войти через Google в текущем окне (без всплывающих окон)</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('register');
+                      setErrorMessage(null);
+                      setPopupErrorHint(false);
+                    }}
+                    className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer text-center flex items-center justify-center gap-1.5"
+                  >
+                    <span>Зарегистрироваться по почте и паролю (работает везде)</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center leading-tight">
+                💡 Если вы открыли сайт внутри Telegram или Safari блокирует окно — используйте вход по почте выше.
+              </p>
+            )}
           </div>
         )}
       </div>

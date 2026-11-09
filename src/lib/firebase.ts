@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendEmailVerification,
@@ -51,6 +53,11 @@ try {
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+// Handle redirect result if user signed in via signInWithRedirect on mobile/in-app browser
+getRedirectResult(auth).catch(() => {});
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const ADMIN_EMAIL = 'akimovzont@gmail.com';
 const LOCAL_ACCOUNTS_MIRROR_KEY = 'eesis_accounts_mirror_v1';
@@ -910,6 +917,8 @@ export function subscribeToSupportTickets(
 
 export {
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendEmailVerification,

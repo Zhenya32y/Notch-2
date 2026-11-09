@@ -7,6 +7,8 @@ import {
   Image as ImageIcon,
   CheckCircle2,
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { QuestionItem, UserQuestionProgress } from '../types/quiz';
 import { SECTIONS } from '../data/sections';
@@ -21,6 +23,8 @@ interface SearchModalProps {
   onStartFromQuestion: (question: QuestionItem) => void;
 }
 
+const QUESTIONS_PER_PAGE = 30;
+
 export const SearchModal: React.FC<SearchModalProps> = ({
   isOpen,
   onClose,
@@ -33,7 +37,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   const [selectedSectionId, setSelectedSectionId] = useState<number>(0);
   const [onlyWithFigures, setOnlyWithFigures] = useState<boolean>(false);
   const [onlyNotInLecture, setOnlyNotInLecture] = useState<boolean>(false);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const resultsContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -42,6 +48,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       }, 50);
     }
   }, [isOpen]);
+
+  // Reset to page 1 when search query or filters change
+  useEffect(() => {
+    setCurrentPage(1);
+    resultsContainerRef.current?.scrollTo({ top: 0 });
+  }, [query, selectedSectionId, onlyWithFigures, onlyNotInLecture]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -81,7 +93,23 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
   if (!isOpen) return null;
 
-  const displayedResults = filteredQuestions.slice(0, 40);
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredQuestions.length / QUESTIONS_PER_PAGE)
+  );
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = (safePage - 1) * QUESTIONS_PER_PAGE;
+  const endIndex = Math.min(
+    startIndex + QUESTIONS_PER_PAGE,
+    filteredQuestions.length
+  );
+  const displayedResults = filteredQuestions.slice(startIndex, endIndex);
+
+  const goToPage = (page: number) => {
+    const target = Math.min(Math.max(1, page), totalPages);
+    setCurrentPage(target);
+    resultsContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div
@@ -166,14 +194,23 @@ export const SearchModal: React.FC<SearchModalProps> = ({
             </div>
 
             <div className="text-slate-500 dark:text-slate-400 font-mono">
-              Найдено вопросов: <strong>{filteredQuestions.length}</strong>
-              {filteredQuestions.length > 40 && ' (показаны первые 40)'}
+              Найдено: <strong>{filteredQuestions.length}</strong>
+              {filteredQuestions.length > 0 && (
+                <span>
+                  {' '}
+                  (показаны {startIndex + 1}–{endIndex}, стр. {safePage}/
+                  {totalPages})
+                </span>
+              )}
             </div>
           </div>
         </div>
 
         {/* Results Scrollable Area */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-slate-50/60 dark:bg-slate-950/60">
+        <div
+          ref={resultsContainerRef}
+          className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-slate-50/60 dark:bg-slate-950/60"
+        >
           {displayedResults.length === 0 ? (
             <div className="py-12 text-center space-y-2">
               <Search className="w-8 h-8 text-slate-400 mx-auto" />
@@ -305,6 +342,43 @@ export const SearchModal: React.FC<SearchModalProps> = ({
             })
           )}
         </div>
+
+        {/* Bottom Pagination Bar (30 questions per page) */}
+        {filteredQuestions.length > 0 && (
+          <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => goToPage(safePage - 1)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+              title="Предыдущая страница"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>Назад</span>
+            </button>
+
+            <div className="flex items-center gap-1.5 text-xs sm:text-sm font-mono text-slate-600 dark:text-slate-300">
+              <span>
+                Страница <strong>{safePage}</strong> из{' '}
+                <strong>{totalPages}</strong>
+              </span>
+              <span className="hidden sm:inline text-slate-400">
+                ({startIndex + 1}–{endIndex} из {filteredQuestions.length})
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => goToPage(safePage + 1)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+              title="Следующая страница"
+            >
+              <span>Вперёд</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

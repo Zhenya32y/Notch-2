@@ -297,38 +297,68 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                   )}
 
                   {/* Options with Correct Answer Highlighted */}
-                  <div className="space-y-1.5 text-xs sm:text-sm">
-                    {q.options.map((opt) => {
-                      const isRight = q.correctAnswers.includes(opt.id);
-                      const orderPos =
-                        q.type === 'order'
-                          ? q.correctAnswers.indexOf(opt.id) + 1
-                          : null;
-                      return (
-                        <div
-                          key={opt.id}
-                          className={`px-3 py-2 rounded-lg border flex items-start justify-between gap-2 ${
-                            isRight
-                              ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
-                              : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          <div>
-                            <span className="font-mono font-bold mr-1.5">
-                              {opt.id})
-                            </span>
-                            {opt.text}
-                          </div>
-                          {isRight && (
+                  {q.type === 'matching' ? (
+                    <div className="space-y-1.5 text-xs sm:text-sm">
+                      {q.options.map((opt) => {
+                        const matchPair = q.correctAnswers.find((ca) =>
+                          ca.startsWith(`${opt.id}:`)
+                        );
+                        const val = matchPair
+                          ? matchPair.slice(opt.id.length + 1)
+                          : '';
+                        return (
+                          <div
+                            key={opt.id}
+                            className="px-3 py-2 rounded-lg border flex items-center justify-between gap-2 bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100"
+                          >
+                            <div>
+                              <span className="font-mono font-bold mr-1.5">
+                                {opt.id})
+                              </span>
+                              {opt.text}
+                            </div>
                             <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              {orderPos ? `Место ${orderPos}` : 'Верно'}
+                              {val}
                             </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 text-xs sm:text-sm">
+                      {q.options.map((opt) => {
+                        const isRight = q.correctAnswers.includes(opt.id);
+                        const orderPos =
+                          q.type === 'order'
+                            ? q.correctAnswers.indexOf(opt.id) + 1
+                            : null;
+                        return (
+                          <div
+                            key={opt.id}
+                            className={`px-3 py-2 rounded-lg border flex items-start justify-between gap-2 ${
+                              isRight
+                                ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
+                                : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            <div>
+                              <span className="font-mono font-bold mr-1.5">
+                                {opt.id})
+                              </span>
+                              {opt.text}
+                            </div>
+                            {isRight && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {orderPos ? `Место ${orderPos}` : 'Верно'}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Detailed Explanation */}
                   <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">

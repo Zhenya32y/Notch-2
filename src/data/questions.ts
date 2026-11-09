@@ -273,6 +273,53 @@ export function analyzeMistake(
     };
   }
 
+  if (question.type === 'matching') {
+    question.options.forEach((opt) => {
+      const expectedPair = question.correctAnswers.find((ans) =>
+        ans.startsWith(`${opt.id}:`)
+      );
+      const expectedVal = expectedPair
+        ? expectedPair.slice(opt.id.length + 1)
+        : '';
+      const userPair = userAnswers.find((ans) => ans.startsWith(`${opt.id}:`));
+      const userVal = userPair ? userPair.slice(opt.id.length + 1) : '';
+      const isMatch = userVal === expectedVal && Boolean(userVal);
+
+      optionDiagnostics.push({
+        optionId: opt.id,
+        optionText: `${opt.text}: ${userVal || 'не выбрано'}`,
+        kind: isMatch ? 'correct_selected' : 'wrong_selected',
+        note: isMatch
+          ? `Верно: для «${opt.text}» соответствует ${expectedVal}.`
+          : `Ошибка: выбрано «${userVal || 'не выбрано'}», правильный интервал: ${expectedVal}.`,
+      });
+    });
+
+    const wrongCount = optionDiagnostics.filter(
+      (d) => d.kind === 'wrong_selected'
+    ).length;
+
+    return {
+      isCorrect,
+      headline: isCorrect
+        ? 'Все соответствия интервалов указаны абсолютно верно!'
+        : `Допущены неточности в сопоставлении интервалов (ошибок: ${wrongCount} из ${question.options.length})`,
+      summaryReason: isCorrect
+        ? 'Все показатели сопоставлены с их нормативными интервалами коэффициентов мощности.'
+        : `Правильное сопоставление: ${question.options
+            .map((o) => {
+              const exp = question.correctAnswers
+                .find((a) => a.startsWith(`${o.id}:`))
+                ?.slice(o.id.length + 1);
+              return `${o.text} → ${exp}`;
+            })
+            .join('; ')}.`,
+      optionDiagnostics,
+      memoryRule,
+      sectionTitle,
+    };
+  }
+
   // Single or Multiple choice
   const userSet = new Set(userAnswers);
   const correctSet = new Set(question.correctAnswers);

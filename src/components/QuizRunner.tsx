@@ -26,7 +26,6 @@ import {
   getPenaltyQuestions,
   isQuestionNotInLecture,
 } from '../data/questions';
-import { SECTIONS } from '../data/sections';
 
 export type QuizSessionMode =
   | 'ticket_train'
@@ -97,7 +96,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   );
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
   const [shuffleOptions, setShuffleOptions] = useState<boolean>(
-    Boolean(session.shuffleOptions)
+    session.shuffleOptions !== undefined
+      ? session.shuffleOptions
+      : session.mode === 'section'
   );
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Date.now());
   const [showExplanationInExam, setShowExplanationInExam] = useState<boolean>(true);
@@ -133,6 +134,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setPenaltyAddedCount(0);
     if (session.shuffleOptions !== undefined) {
       setShuffleOptions(session.shuffleOptions);
+    } else if (session.mode === 'section') {
+      setShuffleOptions(true);
     }
     setShuffleSeed(Date.now());
   }, [session]);
@@ -150,7 +153,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   // Compute displayed options (shuffled for single/multiple when shuffleOptions is enabled)
   const displayedOptions = useMemo(() => {
     if (!currentQuestion) return [];
-    if (!shuffleOptions || currentQuestion.type === 'order') {
+    if (!shuffleOptions || currentQuestion.type === 'order' || currentQuestion.type === 'matching') {
       return currentQuestion.options;
     }
     const copy = [...currentQuestion.options];
@@ -236,7 +239,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       if (!currentQuestion || currentAnswerState?.submitted || examCompleted) return;
       if (selectionToSubmit.length === 0) return;
       if (
-        currentQuestion.type === 'order' &&
+        (currentQuestion.type === 'order' || currentQuestion.type === 'matching') &&
         selectionToSubmit.length < currentQuestion.options.length
       ) {
         return;
@@ -387,6 +390,24 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     [currentQuestion, currentAnswerState, submitCurrentAnswer]
   );
 
+  // Matching interval option click handler
+  const handleSelectMatchingOption = useCallback(
+    (optionId: string, value: string) => {
+      if (!currentQuestion || currentAnswerState?.submitted) return;
+      setDraftSelection((prev) => {
+        const prefix = `${optionId}:`;
+        const existing = prev.find((item) => item.startsWith(prefix));
+        if (existing === `${prefix}${value}`) {
+          // Deselect if clicking the same interval again
+          return prev.filter((item) => !item.startsWith(prefix));
+        }
+        const filtered = prev.filter((item) => !item.startsWith(prefix));
+        return [...filtered, `${prefix}${value}`];
+      });
+    },
+    [currentQuestion, currentAnswerState]
+  );
+
   // Move item in order question
   const handleMoveOrderItem = (index: number, direction: -1 | 1) => {
     if (currentAnswerState?.submitted) return;
@@ -437,7 +458,11 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       if (!currentQuestion) return;
 
       // Number keys 1..9 -> select option
-      if (/^[1-9]$/.test(e.key) && !currentAnswerState?.submitted) {
+      if (
+        /^[1-9]$/.test(e.key) &&
+        !currentAnswerState?.submitted &&
+        currentQuestion.type !== 'matching'
+      ) {
         const idx = parseInt(e.key, 10) - 1;
         if (idx < displayedOptions.length) {
           e.preventDefault();
@@ -446,7 +471,12 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (!currentAnswerState?.submitted) {
-          if (draftSelection.length > 0) {
+          const isComplete =
+            currentQuestion.type === 'order' ||
+            currentQuestion.type === 'matching'
+              ? draftSelection.length === currentQuestion.options.length
+              : draftSelection.length > 0;
+          if (isComplete) {
             submitCurrentAnswer(draftSelection);
           }
         } else {
@@ -494,7 +524,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     );
   }
 
-  const sectionInfo = SECTIONS.find((s) => s.id === currentQuestion.sectionId);
   const isBookmarked = Boolean(progressMap[currentQuestion.id]?.bookmarked);
   const questionProgress = progressMap[currentQuestion.id];
 
@@ -759,34 +788,11 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
               Вопрос {currentQuestion.id}
             </span>
-            <span>·</span>
-            <span>
-              Раздел {currentQuestion.sectionId} ({sectionInfo?.shortTag})
-            </span>
-            <span>·</span>
-            <span className="font-medium text-slate-700 dark:text-slate-300">
-              {currentQuestion.type === 'single'
-                ? 'Один верный ответ'
-                : currentQuestion.type === 'multiple'
-                ? `Несколько ответов (выберите все верные)`
-                : 'Установите правильную последовательность (1 → 4)'}
-            </span>
             {currentAnswerState?.submitted && isQuestionNotInLecture(currentQuestion) && (
-              <>
-                <span>·</span>
-                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                  <span>Нет в лекции</span>
-                </span>
-              </>
-            )}
-            {currentAnswerState?.submitted && currentQuestion.hasWarning && (
-              <>
-                <span>·</span>
-                <span className="text-amber-600 dark:text-amber-400 font-medium inline-flex items-center gap-1">
-                  <AlertTriangle className="w-3.5 h-3.5" /> Особая формулировка
-                </span>
-              </>
+              <span className="ml-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>Нет в лекции</span>
+              </span>
             )}
           </div>
 
@@ -994,6 +1000,121 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               })}
             </div>
           </div>
+        ) : currentQuestion.type === 'matching' ? (
+          <div className="space-y-4">
+            <div className="text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-lg px-3.5 py-2.5">
+              Для каждого показателя выберите соответствующий интервал реактивной мощности из предложенного списка:
+            </div>
+
+            <div className="space-y-3">
+              {currentQuestion.options.map((opt) => {
+                const prefix = `${opt.id}:`;
+                const userSelectedPair = draftSelection.find((item) =>
+                  item.startsWith(prefix)
+                );
+                const userSelectedValue = userSelectedPair
+                  ? userSelectedPair.slice(prefix.length)
+                  : null;
+                const isSubmitted = Boolean(currentAnswerState?.submitted);
+                const correctPair = currentQuestion.correctAnswers.find((ans) =>
+                  ans.startsWith(prefix)
+                );
+                const expectedValue = correctPair
+                  ? correctPair.slice(prefix.length)
+                  : null;
+                const isRowCorrect =
+                  isSubmitted && userSelectedValue === expectedValue;
+                const pool = currentQuestion.matchingPool || [
+                  '~1,0',
+                  '~0,7–0,8',
+                  '0,8–0,85',
+                  '0,85–0,9',
+                  '0,9–0,95',
+                ];
+
+                return (
+                  <div
+                    key={opt.id}
+                    className={`p-4 rounded-xl border transition-all ${
+                      isSubmitted
+                        ? isRowCorrect
+                          ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800'
+                          : 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
+                      <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 flex items-start gap-2">
+                        <span className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-xs font-bold flex items-center justify-center shrink-0 border border-slate-200 dark:border-slate-700">
+                          {opt.id}
+                        </span>
+                        <span>{opt.text}</span>
+                      </div>
+
+                      {isSubmitted && (
+                        <div className="shrink-0 flex items-center gap-1.5 text-xs font-semibold">
+                          {isRowCorrect ? (
+                            <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-300 dark:border-emerald-800">
+                              <Check className="w-3.5 h-3.5" /> Верно ({expectedValue})
+                            </span>
+                          ) : (
+                            <span className="text-rose-700 dark:text-rose-400 inline-flex items-center gap-1 bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 rounded-md border border-rose-300 dark:border-rose-800">
+                              <X className="w-3.5 h-3.5" /> Ошибка (Верно: {expectedValue})
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Proposed list of intervals to choose from */}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {pool.map((val) => {
+                        const isChosen = userSelectedValue === val;
+                        const isTheRightOne = expectedValue === val;
+
+                        let btnStyle =
+                          'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500';
+
+                        if (isSubmitted) {
+                          if (isTheRightOne) {
+                            btnStyle =
+                              'bg-emerald-600 text-white border-emerald-600 font-bold';
+                          } else if (isChosen && !isTheRightOne) {
+                            btnStyle =
+                              'bg-rose-600 text-white border-rose-600 font-bold';
+                          } else {
+                            btnStyle =
+                              'bg-slate-100/60 dark:bg-slate-800/40 text-slate-400 dark:text-slate-600 border-slate-200/50 dark:border-slate-800/50 opacity-60';
+                          }
+                        } else if (isChosen) {
+                          btnStyle =
+                            'bg-blue-600 text-white border-blue-600 font-bold shadow-xs';
+                        }
+
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            disabled={isSubmitted}
+                            onClick={() =>
+                              handleSelectMatchingOption(opt.id, val)
+                            }
+                            className={`px-3.5 py-1.5 rounded-lg border text-xs sm:text-sm font-mono transition-all cursor-pointer ${
+                              isSubmitted
+                                ? 'cursor-default'
+                                : 'hover:scale-[1.02]'
+                            } ${btnStyle}`}
+                          >
+                            <span>{val}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         ) : (
           /* Single or Multiple Choice Options */
           <div className="grid grid-cols-1 gap-2.5">
@@ -1121,13 +1242,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   onClick={() => submitCurrentAnswer(draftSelection)}
                   disabled={
                     draftSelection.length === 0 ||
-                    (currentQuestion.type === 'order' &&
+                    ((currentQuestion.type === 'order' ||
+                      currentQuestion.type === 'matching') &&
                       draftSelection.length < currentQuestion.options.length)
                   }
                   className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white transition-colors cursor-pointer"
                 >
                   {currentQuestion.type === 'order'
                     ? `Подтвердить порядок (${draftSelection.length}/${currentQuestion.options.length})`
+                    : currentQuestion.type === 'matching'
+                    ? `Подтвердить ответ (${draftSelection.length}/${currentQuestion.options.length})`
                     : `Ответить (${draftSelection.length} выбр.)`}
                 </button>
               )

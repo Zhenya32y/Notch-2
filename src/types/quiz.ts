@@ -1,4 +1,4 @@
-export type QuestionType = 'single' | 'multiple' | 'order';
+export type QuestionType = 'single' | 'multiple' | 'order' | 'matching';
 
 export type SourceType = 'lecture' | 'external' | 'ambiguous';
 
@@ -15,13 +15,14 @@ export interface QuestionItem {
   text: string;
   type: QuestionType;
   options: QuestionOption[];
-  correctAnswers: string[]; // For single/multiple: array of correct option ids; for order: ordered array of option ids from 1st to last
+  correctAnswers: string[]; // For single/multiple: array of correct option ids; for order: ordered array of option ids from 1st to last; for matching: array of 'optionId:value'
   sourceType: SourceType;
   sourceRef: string; // e.g. 'Лекция 1, стр. 2' or 'ПУЭ, п. 1.2.19'
   explanation: string;
   hasWarning?: boolean;
   figure?: string; // e.g. '/assets/figures/fig_7_1.png'
   figureCaption?: string;
+  matchingPool?: string[]; // e.g. ['~1,0', '~0,7–0,8', '0,8–0,85', '0,85–0,9', '0,9–0,95']
 }
 
 export interface SectionInfo {

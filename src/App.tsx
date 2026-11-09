@@ -706,7 +706,7 @@ export default function App() {
       subtitle: `${finalQs.length} вопр. · Пошаговое заучивание с комментариями по конспекту лекций`,
       initialQuestions: finalQs,
       sectionId,
-      shuffleOptions: shuffleOptionsInTest,
+      shuffleOptions: true,
       initialIndex,
       initialAnswersMap,
     });
@@ -1061,19 +1061,6 @@ export default function App() {
                 <span className="hidden sm:inline font-mono text-[10px] text-slate-400 ml-0.5">
                   Ctrl+K
                 </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSupportQuestionRef('');
-                  setSupportModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800/80 transition-colors cursor-pointer"
-                title="Отправить предложение по исправлению вопроса или жалобу в Telegram-бот"
-              >
-                <MessageSquare className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span>Поддержка / Ошибка в вопросе</span>
               </button>
 
               {isUserAdmin(currentUser) && (
@@ -1496,7 +1483,6 @@ export default function App() {
                   const mistakeCount = secQs.filter(
                     (q) => progressMap[q.id]?.status === 'mistake'
                   ).length;
-                  const unlearnedCount = secQs.length - solvedCount;
                   const resumeInfo = getSectionResumeInfo(sec.id);
 
                   return (
@@ -1554,15 +1540,6 @@ export default function App() {
                         </div>
 
                         <div className="flex items-center gap-2">
-                          {unlearnedCount > 0 && unlearnedCount < sec.questionCount && (
-                            <button
-                              type="button"
-                              onClick={() => startSectionSession(sec.id, true)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-                            >
-                              Неизученные ({unlearnedCount})
-                            </button>
-                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenSectionWithPrompt(sec.id)}
@@ -1654,6 +1631,13 @@ export default function App() {
                               Правильный ответ:{' '}
                               {q.type === 'order'
                                 ? q.correctAnswers.join(' → ')
+                                : q.type === 'matching'
+                                ? q.correctAnswers
+                                    .map((ca) => {
+                                      const [optId, val] = ca.split(':');
+                                      return `${optId}: ${val}`;
+                                    })
+                                    .join('; ')
                                 : q.correctAnswers.join(', ')}
                             </span>
                             <button
@@ -1687,26 +1671,55 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="space-y-1.5 text-sm">
-                          {q.options.map((opt) => {
-                            const isRight = q.correctAnswers.includes(opt.id);
-                            return (
-                              <div
-                                key={opt.id}
-                                className={`px-3 py-2 rounded-lg border ${
-                                  isRight
-                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
-                                    : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
-                                }`}
-                              >
-                                <span className="font-mono font-bold mr-1.5">
-                                  {opt.id})
-                                </span>
-                                {opt.text}
-                              </div>
-                            );
-                          })}
-                        </div>
+                        {q.type === 'matching' ? (
+                          <div className="space-y-1.5 text-sm">
+                            {q.options.map((opt) => {
+                              const matchPair = q.correctAnswers.find((ca) =>
+                                ca.startsWith(`${opt.id}:`)
+                              );
+                              const val = matchPair
+                                ? matchPair.slice(opt.id.length + 1)
+                                : '';
+                              return (
+                                <div
+                                  key={opt.id}
+                                  className="px-3 py-2 rounded-lg border bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100 flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <span className="font-mono font-bold mr-1.5">
+                                      {opt.id})
+                                    </span>
+                                    {opt.text}
+                                  </div>
+                                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                                    → {val}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 text-sm">
+                            {q.options.map((opt) => {
+                              const isRight = q.correctAnswers.includes(opt.id);
+                              return (
+                                <div
+                                  key={opt.id}
+                                  className={`px-3 py-2 rounded-lg border ${
+                                    isRight
+                                      ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
+                                      : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  <span className="font-mono font-bold mr-1.5">
+                                    {opt.id})
+                                  </span>
+                                  {opt.text}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
                           <strong className="text-slate-900 dark:text-slate-100">
@@ -1788,6 +1801,13 @@ export default function App() {
                               Правильный ответ:{' '}
                               {q.type === 'order'
                                 ? q.correctAnswers.join(' → ')
+                                : q.type === 'matching'
+                                ? q.correctAnswers
+                                    .map((ca) => {
+                                      const [optId, val] = ca.split(':');
+                                      return `${optId}: ${val}`;
+                                    })
+                                    .join('; ')
                                 : q.correctAnswers.join(', ')}
                             </span>
                             <button
@@ -1816,26 +1836,55 @@ export default function App() {
                           </div>
                         )}
 
-                        <div className="space-y-1.5 text-sm">
-                          {q.options.map((opt) => {
-                            const isRight = q.correctAnswers.includes(opt.id);
-                            return (
-                              <div
-                                key={opt.id}
-                                className={`px-3 py-2 rounded-lg border ${
-                                  isRight
-                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
-                                    : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
-                                }`}
-                              >
-                                <span className="font-mono font-bold mr-1.5">
-                                  {opt.id})
-                                </span>
-                                {opt.text}
-                              </div>
-                            );
-                          })}
-                        </div>
+                        {q.type === 'matching' ? (
+                          <div className="space-y-1.5 text-sm">
+                            {q.options.map((opt) => {
+                              const matchPair = q.correctAnswers.find((ca) =>
+                                ca.startsWith(`${opt.id}:`)
+                              );
+                              const val = matchPair
+                                ? matchPair.slice(opt.id.length + 1)
+                                : '';
+                              return (
+                                <div
+                                  key={opt.id}
+                                  className="px-3 py-2 rounded-lg border bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100 flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <span className="font-mono font-bold mr-1.5">
+                                      {opt.id})
+                                    </span>
+                                    {opt.text}
+                                  </div>
+                                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                                    → {val}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 text-sm">
+                            {q.options.map((opt) => {
+                              const isRight = q.correctAnswers.includes(opt.id);
+                              return (
+                                <div
+                                  key={opt.id}
+                                  className={`px-3 py-2 rounded-lg border ${
+                                    isRight
+                                      ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
+                                      : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  <span className="font-mono font-bold mr-1.5">
+                                    {opt.id})
+                                  </span>
+                                  {opt.text}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
                           <strong className="text-slate-900 dark:text-slate-100">

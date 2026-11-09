@@ -6,16 +6,15 @@ import {
   CheckCircle2,
   Clock,
   AlertCircle,
-  Mail,
   User as UserIcon,
   HelpCircle,
   Wrench,
   Sparkles,
   Reply,
+  ExternalLink,
 } from 'lucide-react';
 import {
   User,
-  ADMIN_EMAIL,
   isUserAdmin,
   SupportTicketCategory,
   SupportTicketRecord,
@@ -23,13 +22,19 @@ import {
   subscribeToSupportTickets,
   replyToSupportTicketAsAdmin,
 } from '../lib/firebase';
+import {
+  TelegramBotInfo,
+  fetchTelegramBotInfo,
+  discoverTelegramChatIds,
+  addManualTelegramChatId,
+  sendSupportMessageToTelegram,
+} from '../lib/telegram';
 
 interface SupportModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: User | null;
   initialQuestionRef?: string;
-  onOpenAuthModal?: () => void;
 }
 
 const CATEGORY_LABELS: Record<
@@ -37,16 +42,16 @@ const CATEGORY_LABELS: Record<
   { label: string; desc: string }
 > = {
   question_issue: {
-    label: 'Вопрос / неточность в тесте',
-    desc: 'Опечатка в условии, формуле, рисунке или комментарии',
+    label: 'Исправление вопроса',
+    desc: 'Ошибка или неточность в вопросе, ответе, рисунке или разборе',
   },
   technical: {
-    label: 'Техническая проблема',
-    desc: 'Проблема со входом, синхронизацией или отображением',
+    label: 'Жалоба / Проблема',
+    desc: 'Техническая ошибка на сайте, баг или неудобство',
   },
   suggestion: {
-    label: 'Предложение / идея',
-    desc: 'Пожелание по новым функциям или материалам для Теста 3',
+    label: 'Предложение / Идея',
+    desc: 'Пожелание по улучшению тренажёра или новым функциям',
   },
 };
 
@@ -55,7 +60,6 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   onClose,
   currentUser,
   initialQuestionRef = '',
-  onOpenAuthModal,
 }) => {
   const isAdmin = isUserAdmin(currentUser);
   const [activeTab, setActiveTab] = useState<'new' | 'list'>('new');
@@ -69,14 +73,20 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const [message, setMessage] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitSuccess, setSubmitSuccess] = useState<boolean>(false);
+  const [sentViaTelegram, setSentViaTelegram] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Telegram Bot State
+  const [botInfo, setBotInfo] = useState<TelegramBotInfo | null>(null);
+  const [detectedChatIds, setDetectedChatIds] = useState<string[]>([]);
+  const [manualChatIdInput, setManualChatIdInput] = useState<string>('');
 
   // Tickets list state
   const [tickets, setTickets] = useState<SupportTicketRecord[]>([]);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replySavingId, setReplySavingId] = useState<string | null>(null);
 
-  // Pre-fill user details and initialQuestionRef when modal opens
+  // Pre-fill user details, questionRef, and discover Telegram bot info when modal opens
   useEffect(() => {
     if (!isOpen) return;
     setSubmitSuccess(false);
@@ -88,10 +98,21 @@ export const SupportModal: React.FC<SupportModalProps> = ({
     }
     if (currentUser) {
       setDisplayName(
-        currentUser.displayName || currentUser.email?.split('@')[0] || ''
+        (prev) =>
+          prev ||
+          currentUser.displayName ||
+          currentUser.email?.split('@')[0] ||
+          ''
       );
       setContactInfo((prev) => prev || currentUser.email || '');
     }
+
+    fetchTelegramBotInfo().then((info) => {
+      if (info) setBotInfo(info);
+    });
+    discoverTelegramChatIds().then((ids) => {
+      setDetectedChatIds(ids);
+    });
   }, [isOpen, initialQuestionRef, currentUser]);
 
   // Subscribe to support tickets
@@ -112,38 +133,65 @@ export const SupportModal: React.FC<SupportModalProps> = ({
     setErrorMsg(null);
 
     const trimmedMsg = message.trim();
-    const trimmedContact = (contactInfo.trim() || currentUser?.email || '').trim();
+    const trimmedContact = (
+      contactInfo.trim() ||
+      currentUser?.email ||
+      'Не указан'
+    ).trim();
+    const trimmedName = (
+      displayName.trim() ||
+      currentUser?.displayName ||
+      currentUser?.email?.split('@')[0] ||
+      'Студент'
+    ).trim();
 
     if (!trimmedMsg) {
-      setErrorMsg('Пожалуйста, опишите ваш вопрос или сообщение.');
-      return;
-    }
-    if (!trimmedContact) {
-      setErrorMsg(
-        'Укажите ваш Email или Telegram, чтобы мы могли прислать вам ответ.'
-      );
+      setErrorMsg('Пожалуйста, напишите ваше предложение или описание ошибки.');
       return;
     }
 
     setSubmitting(true);
     try {
-      await createSupportTicket({
-        user: currentUser,
-        displayName: displayName.trim() || undefined,
-        contactInfo: trimmedContact,
-        category,
-        questionRef: questionRef.trim(),
-        message: trimmedMsg,
-      });
+      const [tgResult] = await Promise.all([
+        sendSupportMessageToTelegram({
+          displayName: trimmedName,
+          contactInfo: trimmedContact,
+          category,
+          questionRef: questionRef.trim(),
+          message: trimmedMsg,
+        }),
+        createSupportTicket({
+          user: currentUser,
+          displayName: trimmedName,
+          contactInfo: trimmedContact,
+          category,
+          questionRef: questionRef.trim(),
+          message: trimmedMsg,
+        }).catch(() => null),
+      ]);
+
+      setSentViaTelegram(tgResult.sentToTelegram);
+      if (tgResult.chatIds.length > 0) {
+        setDetectedChatIds(tgResult.chatIds);
+      }
+      if (tgResult.botInfo) {
+        setBotInfo(tgResult.botInfo);
+      }
       setMessage('');
       setSubmitSuccess(true);
     } catch {
-      setErrorMsg(
-        'Не удалось отправить обращение в облако, но оно сохранено локально.'
-      );
+      setErrorMsg('Произошла ошибка при отправке. Попробуйте ещё раз.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleAdminAddChatId = () => {
+    const clean = manualChatIdInput.trim();
+    if (!clean) return;
+    const updated = addManualTelegramChatId(clean);
+    setDetectedChatIds(updated);
+    setManualChatIdInput('');
   };
 
   const handleAdminSendReply = async (
@@ -162,7 +210,6 @@ export const SupportModal: React.FC<SupportModalProps> = ({
         replyText,
         nextStatus
       );
-      // Update local state immediately for snappy UI
       setTickets((prev) =>
         prev.map((item) =>
           item.ticketId === ticket.ticketId
@@ -180,16 +227,9 @@ export const SupportModal: React.FC<SupportModalProps> = ({
     }
   };
 
-  const mailtoSubject = encodeURIComponent(
-    `[Тренажер ЭЭСиС] ${CATEGORY_LABELS[category].label}${
-      questionRef ? ` (Вопрос ${questionRef})` : ''
-    }`
-  );
-  const mailtoBody = encodeURIComponent(
-    `${message || 'Здравствуйте! Хочу задать вопрос по тренажёру:'}\n\n---\nКонтакт для связи: ${
-      contactInfo || currentUser?.email || ''
-    }`
-  );
+  const botLink = botInfo?.username
+    ? `https://t.me/${botInfo.username}`
+    : null;
 
   return (
     <div
@@ -208,10 +248,10 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                Окно поддержки и обратной связи
+                Поддержка и исправление вопросов (Telegram-бот)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Сообщите об ошибке в вопросе, задайте технический вопрос или предложите идею
+                Сообщения мгновенно отправляются напрямую в Telegram-бот автора тренажёра
               </p>
             </div>
           </div>
@@ -240,7 +280,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                   : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
-              Написать сообщение
+              Отправить в Telegram-бот
             </button>
 
             <button
@@ -254,8 +294,8 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             >
               <span>
                 {isAdmin
-                  ? `Все обращения пользователей (${tickets.length})`
-                  : `Мои обращения (${tickets.length})`}
+                  ? `Все обращения (${tickets.length})`
+                  : `История обращений (${tickets.length})`}
               </span>
               {isAdmin && openTicketsCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-bold bg-amber-500 text-white">
@@ -265,18 +305,93 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             </button>
           </div>
 
-          <a
-            href={`mailto:${ADMIN_EMAIL}?subject=${mailtoSubject}&body=${mailtoBody}`}
-            className="hidden sm:inline-flex items-center gap-1.5 pb-2.5 text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-            title="Открыть почтовый клиент для прямой отправки письма"
-          >
-            <Mail className="w-3.5 h-3.5" />
-            <span>{ADMIN_EMAIL}</span>
-          </a>
+          {isAdmin && botLink && (
+            <a
+              href={botLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1.5 pb-2.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline transition-colors"
+            >
+              <span>Открыть @{botInfo?.username}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
         </div>
 
         {/* Body Content */}
         <div className="p-5 overflow-y-auto space-y-5 flex-1">
+          {/* Admin Telegram Bot Receiver Status (visible ONLY to admin) */}
+          {isAdmin && (
+            <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/80 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>
+                    Статус Telegram-бота{' '}
+                    {botInfo?.username ? `@${botInfo.username}` : ''}:
+                  </span>
+                  {detectedChatIds.length > 0 ? (
+                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                      Активен (Chat ID: {detectedChatIds.join(', ')})
+                    </span>
+                  ) : (
+                    <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                      Ожидает нажатия /start от владельца
+                    </span>
+                  )}
+                </div>
+
+                {botLink && (
+                  <a
+                    href={botLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      window.setTimeout(() => {
+                        discoverTelegramChatIds().then(setDetectedChatIds);
+                      }, 3000);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors"
+                  >
+                    <span>Открыть бота в Telegram</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+
+              {detectedChatIds.length === 0 && (
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Чтобы бот начал пересылать сообщения в ваш личный чат Telegram,
+                  владельцу бота достаточно один раз открыть бота{' '}
+                  {botInfo?.username ? (
+                    <strong>@{botInfo.username}</strong>
+                  ) : (
+                    'в Telegram'
+                  )}{' '}
+                  и нажать кнопку <strong>Start (/start)</strong>, либо указать
+                  свой Chat ID ниже:
+                </p>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={manualChatIdInput}
+                  onChange={(e) => setManualChatIdInput(e.target.value)}
+                  placeholder="Ваш Telegram Chat ID (необязательно, определяется автоматически после /start)"
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleAdminAddChatId}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold text-xs hover:opacity-90 cursor-pointer shrink-0"
+                >
+                  Сохранить ID
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'new' ? (
             submitSuccess ? (
               <div className="py-8 px-4 text-center space-y-4">
@@ -285,63 +400,42 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 </div>
                 <div className="space-y-1.5 max-w-md mx-auto">
                   <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                    Ваше обращение отправлено!
+                    {sentViaTelegram
+                      ? 'Сообщение отправлено в поддержку!'
+                      : 'Ваше обращение отправлено!'}
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Администратор тренажёра рассмотрит ваше сообщение. Вы можете
-                    отслеживать статус и ответ прямо во вкладке{' '}
-                    <strong>«Мои обращения»</strong>.
+                    {sentViaTelegram
+                      ? 'Спасибо! Ваше предложение по исправлению вопроса или замечание доставлено автору тренажёра.'
+                      : 'Спасибо! Ваше обращение сохранено и передано автору тренажёра.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSubmitSuccess(false)}
+                    className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
+                  >
+                    Отправить ещё одно сообщение
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
                       setSubmitSuccess(false);
                       setActiveTab('list');
                     }}
-                    className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
-                  >
-                    Перейти к моим обращениям
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSubmitSuccess(false)}
                     className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                   >
-                    Отправить ещё одно
+                    История обращений
                   </button>
                 </div>
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
-                {/* Cloud status notice for unauthenticated users */}
-                {(!currentUser || !currentUser.emailVerified) && (
-                  <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="text-amber-900 dark:text-amber-200 leading-relaxed">
-                      <strong>Совет:</strong> Войдите в подтверждённый аккаунт, чтобы
-                      ваше обращение мгновенно попало в облачную базу поддержки и вы
-                      получили ответ прямо на сайте.
-                    </div>
-                    {onOpenAuthModal && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenAuthModal();
-                        }}
-                        className="px-3 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-700 text-white shrink-0 self-start sm:self-center cursor-pointer"
-                      >
-                        Войти в аккаунт
-                      </button>
-                    )}
-                  </div>
-                )}
-
                 {/* Category Selection */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Тема обращения
+                    Что вы хотите отправить?
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     {(
@@ -383,19 +477,32 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                   </div>
                 </div>
 
-                {/* Contact Info + Question Number */}
+                {/* Sender Name + Contact Info + Question Number */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2 space-y-1">
+                  <div className="space-y-1">
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Ваш Email или Telegram для обратной связи *
+                      Ваше имя
+                    </label>
+                    <input
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Например: Алексей"
+                      maxLength={100}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Ваш Telegram или Email
                     </label>
                     <input
                       type="text"
                       value={contactInfo}
                       onChange={(e) => setContactInfo(e.target.value)}
-                      placeholder="например: student@mail.ru или @username"
+                      placeholder="@username или почта"
                       maxLength={200}
-                      required
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
                     />
                   </div>
@@ -408,7 +515,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                       type="text"
                       value={questionRef}
                       onChange={(e) => setQuestionRef(e.target.value)}
-                      placeholder="напр. 4.6 или 14.12"
+                      placeholder="напр. 5.4 или 14.12"
                       maxLength={30}
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs sm:text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
                     />
@@ -419,7 +526,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Текст сообщения *
+                      Описание ошибки, жалобы или предложения *
                     </label>
                     <span className="text-[11px] font-mono text-slate-400">
                       {message.length}/1500
@@ -429,7 +536,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                     rows={4}
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
-                    placeholder="Подробно опишите ваш вопрос, найденную неточность в тесте или предложение..."
+                    placeholder="Напишите, что именно нужно исправить в вопросе (например: верный ответ должен быть Б, или опечатка в формуле) или вашу жалобу..."
                     maxLength={1500}
                     required
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500 resize-y"
@@ -445,13 +552,9 @@ export const SupportModal: React.FC<SupportModalProps> = ({
 
                 {/* Submit Bar */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <a
-                    href={`mailto:${ADMIN_EMAIL}?subject=${mailtoSubject}&body=${mailtoBody}`}
-                    className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>Написать напрямую на {ADMIN_EMAIL}</span>
-                  </a>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Сообщение придёт напрямую в Telegram-бот поддержки
+                  </div>
 
                   <button
                     type="submit"
@@ -460,7 +563,9 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                   >
                     <Send className="w-4 h-4" />
                     <span>
-                      {submitting ? 'Отправка...' : 'Отправить в поддержку'}
+                      {submitting
+                        ? 'Отправка в Telegram...'
+                        : 'Отправить в Telegram-бот'}
                     </span>
                   </button>
                 </div>
@@ -476,8 +581,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                     Обращений пока нет
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                    Когда вы отправите вопрос или замечание через форму поддержки, оно
-                    отобразится здесь вместе со статусом и ответом администратора.
+                    Здесь сохраняется история отправленных вами предложений и замечаний.
                   </p>
                 </div>
               ) : (
@@ -512,7 +616,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                             ) : (
                               <>
                                 <Clock className="w-3 h-3" />
-                                <span>В обработке</span>
+                                <span>Отправлено в Telegram</span>
                               </>
                             )}
                           </span>
@@ -555,7 +659,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                         {t.message}
                       </div>
 
-                      {/* Existing Admin Reply (for regular user or admin) */}
+                      {/* Existing Admin Reply */}
                       {t.adminReply && !isAdmin && (
                         <div className="p-3 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 space-y-1">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
@@ -583,7 +687,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                                 [t.ticketId]: e.target.value,
                               }))
                             }
-                            placeholder="Напишите ответ студенту (он увидит его в своих обращениях)..."
+                            placeholder="Напишите ответ студенту..."
                             maxLength={1500}
                             className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
                           />

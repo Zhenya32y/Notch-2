@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   XCircle,
   HelpCircle,
+  MessageSquare,
 } from 'lucide-react';
 import { QuestionItem, UserQuestionProgress } from '../types/quiz';
 import {
@@ -35,6 +36,13 @@ export type QuizSessionMode =
   | 'bookmarks'
   | 'marathon';
 
+export interface QuestionAnswerState {
+  submitted: boolean;
+  selectedIds: string[];
+  isCorrect: boolean;
+  isPenaltyQuestion?: boolean;
+}
+
 export interface QuizSessionConfig {
   mode: QuizSessionMode;
   title: string;
@@ -44,14 +52,8 @@ export interface QuizSessionConfig {
   sectionId?: number;
   shuffleOptions?: boolean;
   initialIndex?: number;
+  initialAnswersMap?: Record<string, QuestionAnswerState>;
   timeLimitSec?: number;
-}
-
-interface QuestionAnswerState {
-  submitted: boolean;
-  selectedIds: string[];
-  isCorrect: boolean;
-  isPenaltyQuestion?: boolean;
 }
 
 interface QuizRunnerProps {
@@ -67,6 +69,12 @@ interface QuizRunnerProps {
     mistakesCount: number;
     timeSpentSec: number;
   }) => void;
+  onSectionStateChange?: (
+    sectionId: number,
+    currentIndex: number,
+    answersMap: Record<string, QuestionAnswerState>
+  ) => void;
+  onOpenSupport?: (questionId?: string) => void;
   onExit: () => void;
   onRestartSession: (newQuestions?: QuestionItem[], newMode?: QuizSessionMode) => void;
 }
@@ -77,12 +85,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   onRecordAnswer,
   onToggleBookmark,
   onFinishTicket,
+  onSectionStateChange,
+  onOpenSupport,
   onExit,
   onRestartSession,
 }) => {
   const [questions, setQuestions] = useState<QuestionItem[]>(session.initialQuestions);
-  const [currentIndex, setCurrentIndex] = useState<number>(0);
-  const [answersMap, setAnswersMap] = useState<Record<string, QuestionAnswerState>>({});
+  const [currentIndex, setCurrentIndex] = useState<number>(session.initialIndex ?? 0);
+  const [answersMap, setAnswersMap] = useState<Record<string, QuestionAnswerState>>(
+    () => session.initialAnswersMap || {}
+  );
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
   const [shuffleOptions, setShuffleOptions] = useState<boolean>(
     Boolean(session.shuffleOptions)
@@ -113,7 +125,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   useEffect(() => {
     setQuestions(session.initialQuestions);
     setCurrentIndex(session.initialIndex ?? 0);
-    setAnswersMap({});
+    setAnswersMap(session.initialAnswersMap || {});
     setDraftSelection([]);
     setElapsedSec(0);
     setExamCompleted(false);
@@ -124,6 +136,13 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     }
     setShuffleSeed(Date.now());
   }, [session]);
+
+  // Persist section study progress (current question index & answered questions)
+  useEffect(() => {
+    if (session.mode === 'section' && session.sectionId && onSectionStateChange) {
+      onSectionStateChange(session.sectionId, currentIndex, answersMap);
+    }
+  }, [session.mode, session.sectionId, currentIndex, answersMap, onSectionStateChange]);
 
   const currentQuestion = questions[currentIndex];
   const currentAnswerState = currentQuestion ? answersMap[currentQuestion.id] : undefined;
@@ -781,6 +800,17 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   ? '✓ Решено'
                   : '✕ В ошибках'}
               </span>
+            )}
+            {onOpenSupport && (
+              <button
+                type="button"
+                onClick={() => onOpenSupport(currentQuestion.id)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                title="Сообщить об опечатке, предложить исправление к этому вопросу или написать в поддержку"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Ошибка в вопросе?</span>
+              </button>
             )}
             <button
               onClick={() => onToggleBookmark(currentQuestion.id)}

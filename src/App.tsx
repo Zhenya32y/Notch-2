@@ -19,6 +19,8 @@ import {
   User as UserIcon,
   Users,
   Search,
+  X,
+  MessageSquare,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -39,10 +41,12 @@ import {
   QuizRunner,
   QuizSessionConfig,
   QuizSessionMode,
+  QuestionAnswerState,
 } from './components/QuizRunner';
 import { AuthModal } from './components/AuthModal';
 import { AdminUsersView } from './components/AdminUsersView';
 import { SearchModal } from './components/SearchModal';
+import { SupportModal } from './components/SupportModal';
 import {
   auth,
   db,
@@ -69,6 +73,14 @@ type NavTab =
 const STORAGE_PROGRESS_KEY = 'eesis_pdd_progress_v1';
 const STORAGE_TICKETS_KEY = 'eesis_pdd_tickets_v1';
 const STORAGE_THEME_KEY = 'eesis_pdd_theme_v1';
+const STORAGE_SECTION_SESSIONS_KEY = 'eesis_pdd_section_sessions_v1';
+
+interface SavedSectionSession {
+  sectionId: number;
+  currentIndex: number;
+  answersMap: Record<string, QuestionAnswerState>;
+  updatedAt: number;
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('test');
@@ -102,6 +114,21 @@ export default function App() {
     }
   });
 
+  const [sectionSessionsMap, setSectionSessionsMap] = useState<
+    Record<number, SavedSectionSession>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_SECTION_SESSIONS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const [sectionResumeModalSecId, setSectionResumeModalSecId] = useState<
+    number | null
+  >(null);
+
   const [selectedTestPart, setSelectedTestPart] = useState<2 | 3>(2);
   const [prioritizeUnlearnedInTest, setPrioritizeUnlearnedInTest] =
     useState<boolean>(true);
@@ -110,6 +137,8 @@ export default function App() {
   const [shuffleOptionsInTest, setShuffleOptionsInTest] =
     useState<boolean>(false);
   const [searchModalOpen, setSearchModalOpen] = useState<boolean>(false);
+  const [supportModalOpen, setSupportModalOpen] = useState<boolean>(false);
+  const [supportQuestionRef, setSupportQuestionRef] = useState<string>('');
   const [activeSession, setActiveSession] =
     useState<QuizSessionConfig | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
@@ -130,9 +159,11 @@ export default function App() {
     isApplyingRemoteRef.current = true;
     setProgressMap({});
     setTicketRecords({});
+    setSectionSessionsMap({});
     try {
       localStorage.removeItem(STORAGE_PROGRESS_KEY);
       localStorage.removeItem(STORAGE_TICKETS_KEY);
+      localStorage.removeItem(STORAGE_SECTION_SESSIONS_KEY);
     } catch {
       // ignore storage errors
     }
@@ -142,7 +173,7 @@ export default function App() {
         return null;
       }
       // Clone session object so QuizRunner resets all answered questions on screen to clean state
-      return { ...prev };
+      return { ...prev, initialIndex: 0, initialAnswersMap: {} };
     });
     window.setTimeout(() => {
       isApplyingRemoteRef.current = false;
@@ -302,6 +333,42 @@ export default function App() {
       // ignore storage errors
     }
   }, [ticketRecords]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_SECTION_SESSIONS_KEY,
+        JSON.stringify(sectionSessionsMap)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [sectionSessionsMap]);
+
+  const handleSectionStateChange = React.useCallback(
+    (
+      sectionId: number,
+      currentIndex: number,
+      answersMap: Record<string, QuestionAnswerState>
+    ) => {
+      const answeredCount = Object.values(answersMap).filter(
+        (a) => a?.submitted
+      ).length;
+      if (currentIndex === 0 && answeredCount === 0) {
+        return;
+      }
+      setSectionSessionsMap((prev) => ({
+        ...prev,
+        [sectionId]: {
+          sectionId,
+          currentIndex,
+          answersMap,
+          updatedAt: Date.now(),
+        },
+      }));
+    },
+    []
+  );
 
   // Debounced automatic cloud save when local progressMap or ticketRecords change
   useEffect(() => {
@@ -495,11 +562,86 @@ export default function App() {
     });
   };
 
+  // Compute saved progress & resume question for a section
+  const getSectionResumeInfo = (sectionId: number) => {
+    const allSecQs = getQuestionsBySection(sectionId);
+    const saved = sectionSessionsMap[sectionId];
+
+    let effectiveAnswersMap: Record<string, QuestionAnswerState> = {};
+    if (saved && Object.keys(saved.answersMap || {}).length > 0) {
+      effectiveAnswersMap = saved.answersMap;
+    } else {
+      allSecQs.forEach((q) => {
+        const p = progressMap[q.id];
+        if (p && p.status !== 'unseen') {
+          const isCorrect = p.status === 'correct' || p.status === 'mastered';
+          effectiveAnswersMap[q.id] = {
+            submitted: true,
+            selectedIds: isCorrect ? q.correctAnswers : [],
+            isCorrect,
+          };
+        }
+      });
+    }
+
+    const answeredCount = allSecQs.filter(
+      (q) => effectiveAnswersMap[q.id]?.submitted
+    ).length;
+
+    let resumeIndex = 0;
+    if (saved) {
+      const boundedIdx = Math.min(
+        Math.max(0, saved.currentIndex),
+        Math.max(0, allSecQs.length - 1)
+      );
+      const qAtSaved = allSecQs[boundedIdx];
+      if (qAtSaved && !effectiveAnswersMap[qAtSaved.id]?.submitted) {
+        resumeIndex = boundedIdx;
+      } else {
+        let foundNext = -1;
+        for (let i = boundedIdx + 1; i < allSecQs.length; i++) {
+          if (!effectiveAnswersMap[allSecQs[i].id]?.submitted) {
+            foundNext = i;
+            break;
+          }
+        }
+        if (foundNext === -1) {
+          for (let i = 0; i < boundedIdx; i++) {
+            if (!effectiveAnswersMap[allSecQs[i].id]?.submitted) {
+              foundNext = i;
+              break;
+            }
+          }
+        }
+        resumeIndex = foundNext !== -1 ? foundNext : boundedIdx;
+      }
+    } else if (answeredCount > 0) {
+      const firstUnanswered = allSecQs.findIndex(
+        (q) => !effectiveAnswersMap[q.id]?.submitted
+      );
+      resumeIndex = firstUnanswered !== -1 ? firstUnanswered : 0;
+    }
+
+    const hasSavedProgress =
+      answeredCount > 0 || Boolean(saved && saved.currentIndex > 0);
+    const resumeQuestion = allSecQs[resumeIndex] || allSecQs[0];
+
+    return {
+      hasSavedProgress,
+      answeredCount,
+      totalCount: allSecQs.length,
+      resumeIndex,
+      resumeQuestion,
+      effectiveAnswersMap,
+    };
+  };
+
   // Start a section
   const startSectionSession = (
     sectionId: number,
     onlyUnlearned = false,
-    startQuestionId?: string
+    startQuestionId?: string,
+    modeChoice?: 'resume' | 'restart'
   ) => {
     const sec = SECTIONS.find((s) => s.id === sectionId);
     const allSecQs = getQuestionsBySection(sectionId);
@@ -513,12 +655,50 @@ export default function App() {
       : allSecQs;
 
     const finalQs = filteredQs.length > 0 ? filteredQs : allSecQs;
-    const foundIndex = startQuestionId
-      ? Math.max(
-          0,
-          finalQs.findIndex((q) => q.id === startQuestionId)
-        )
-      : 0;
+
+    let initialIndex = 0;
+    let initialAnswersMap: Record<string, QuestionAnswerState> = {};
+
+    if (startQuestionId) {
+      const info = getSectionResumeInfo(sectionId);
+      initialIndex = Math.max(
+        0,
+        finalQs.findIndex((q) => q.id === startQuestionId)
+      );
+      initialAnswersMap = info.effectiveAnswersMap;
+    } else if (!onlyUnlearned && modeChoice === 'resume') {
+      const info = getSectionResumeInfo(sectionId);
+      initialIndex = info.resumeIndex;
+      initialAnswersMap = info.effectiveAnswersMap;
+    } else if (!onlyUnlearned && modeChoice === 'restart') {
+      // Clear saved session & reset progress statuses for this section (keeping bookmarks)
+      setSectionSessionsMap((prev) => {
+        const next = { ...prev };
+        delete next[sectionId];
+        return next;
+      });
+      setProgressMap((prev) => {
+        const next = { ...prev };
+        allSecQs.forEach((q) => {
+          if (next[q.id]) {
+            if (next[q.id].bookmarked) {
+              next[q.id] = {
+                questionId: q.id,
+                status: 'unseen',
+                attempts: 0,
+                correctStreak: 0,
+                bookmarked: true,
+              };
+            } else {
+              delete next[q.id];
+            }
+          }
+        });
+        return next;
+      });
+      initialIndex = 0;
+      initialAnswersMap = {};
+    }
 
     setActiveSession({
       mode: 'section',
@@ -527,18 +707,31 @@ export default function App() {
       initialQuestions: finalQs,
       sectionId,
       shuffleOptions: shuffleOptionsInTest,
-      initialIndex: foundIndex,
+      initialIndex,
+      initialAnswersMap,
     });
+  };
+
+  // Click handler for opening a section: asks whether to resume or start over if saved progress exists
+  const handleOpenSectionWithPrompt = (sectionId: number) => {
+    const info = getSectionResumeInfo(sectionId);
+    if (info.hasSavedProgress) {
+      setSectionResumeModalSecId(sectionId);
+    } else {
+      startSectionSession(sectionId, false, undefined, 'restart');
+    }
   };
 
   // Reset all progress
   const handleResetAllProgress = () => {
     setProgressMap({});
     setTicketRecords({});
+    setSectionSessionsMap({});
     setConfirmResetOpen(false);
     try {
       localStorage.removeItem(STORAGE_PROGRESS_KEY);
       localStorage.removeItem(STORAGE_TICKETS_KEY);
+      localStorage.removeItem(STORAGE_SECTION_SESSIONS_KEY);
     } catch {
       // ignore
     }
@@ -639,20 +832,35 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action Button — Account Login / Profile */}
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            className="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-          >
-            {currentUser
-              ? `${
-                  currentUser.displayName ||
-                  currentUser.email?.split('@')[0] ||
-                  'Аккаунт'
-                }${currentUser.emailVerified ? ' ✓' : ''}`
-              : 'Войти в аккаунт'}
-          </button>
+          {/* Zone 3: Support & Account Login / Profile */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSupportQuestionRef('');
+                setSupportModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 whitespace-nowrap transition-colors cursor-pointer"
+              title="Написать в поддержку (предложения по исправлению вопросов или жалобы в Telegram)"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>Поддержка</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              {currentUser
+                ? `${
+                    currentUser.displayName ||
+                    currentUser.email?.split('@')[0] ||
+                    'Аккаунт'
+                  }${currentUser.emailVerified ? ' ✓' : ''}`
+                : 'Войти в аккаунт'}
+            </button>
+          </div>
         </div>
 
         {/* Mobile Navigation Strip */}
@@ -700,6 +908,11 @@ export default function App() {
             onRecordAnswer={handleRecordAnswer}
             onToggleBookmark={handleToggleBookmark}
             onFinishTicket={handleFinishTicket}
+            onSectionStateChange={handleSectionStateChange}
+            onOpenSupport={(questionId) => {
+              setSupportQuestionRef(questionId || '');
+              setSupportModalOpen(true);
+            }}
             onExit={() => setActiveSession(null)}
             onRestartSession={(customQuestions, customMode) => {
               if (customQuestions && customMode) {
@@ -714,8 +927,22 @@ export default function App() {
                 activeSession.mode === 'ticket_exam'
               ) {
                 startRandomCrossSectionTest();
+              } else if (
+                activeSession.mode === 'section' &&
+                activeSession.sectionId
+              ) {
+                startSectionSession(
+                  activeSession.sectionId,
+                  false,
+                  undefined,
+                  'restart'
+                );
               } else {
-                setActiveSession({ ...activeSession });
+                setActiveSession({
+                  ...activeSession,
+                  initialIndex: 0,
+                  initialAnswersMap: {},
+                });
               }
             }}
           />
@@ -834,6 +1061,19 @@ export default function App() {
                 <span className="hidden sm:inline font-mono text-[10px] text-slate-400 ml-0.5">
                   Ctrl+K
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSupportQuestionRef('');
+                  setSupportModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800/80 transition-colors cursor-pointer"
+                title="Отправить предложение по исправлению вопроса или жалобу в Telegram-бот"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>Поддержка / Ошибка в вопросе</span>
               </button>
 
               {isUserAdmin(currentUser) && (
@@ -1195,7 +1435,7 @@ export default function App() {
                         return (
                           <div
                             key={sec.id}
-                            onClick={() => startSectionSession(sec.id, false)}
+                            onClick={() => handleOpenSectionWithPrompt(sec.id)}
                             className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer"
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -1257,6 +1497,7 @@ export default function App() {
                     (q) => progressMap[q.id]?.status === 'mistake'
                   ).length;
                   const unlearnedCount = secQs.length - solvedCount;
+                  const resumeInfo = getSectionResumeInfo(sec.id);
 
                   return (
                     <div
@@ -1293,14 +1534,23 @@ export default function App() {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Вопросов: <strong>{sec.questionCount}</strong>
-                          {mistakeCount > 0 && (
-                            <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                              {' '}
-                              · Ошибок: {mistakeCount}
-                            </span>
-                          )}
+                        <div className="text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
+                          <div>
+                            Вопросов: <strong>{sec.questionCount}</strong>
+                            {mistakeCount > 0 && (
+                              <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                                {' '}
+                                · Ошибок: {mistakeCount}
+                              </span>
+                            )}
+                          </div>
+                          {resumeInfo.hasSavedProgress &&
+                            resumeInfo.answeredCount < resumeInfo.totalCount && (
+                              <div className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                                Остановились на вопросе №{resumeInfo.resumeIndex + 1} (
+                                {resumeInfo.resumeQuestion?.id})
+                              </div>
+                            )}
                         </div>
 
                         <div className="flex items-center gap-2">
@@ -1315,11 +1565,16 @@ export default function App() {
                           )}
                           <button
                             type="button"
-                            onClick={() => startSectionSession(sec.id, false)}
+                            onClick={() => handleOpenSectionWithPrompt(sec.id)}
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
                           >
                             <Play className="w-3 h-3" />
-                            <span>Учить раздел</span>
+                            <span>
+                              {resumeInfo.hasSavedProgress &&
+                              resumeInfo.answeredCount < resumeInfo.totalCount
+                                ? `Продолжить (${resumeInfo.answeredCount}/${resumeInfo.totalCount})`
+                                : 'Учить раздел'}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -1796,6 +2051,109 @@ export default function App() {
         </main>
       )}
 
+      {/* Section Resume or Start From Beginning Choice Modal */}
+      {sectionResumeModalSecId !== null && (() => {
+        const sec = SECTIONS.find((s) => s.id === sectionResumeModalSecId);
+        const info = getSectionResumeInfo(sectionResumeModalSecId);
+        if (!sec) return null;
+
+        return (
+          <div
+            onClick={() => setSectionResumeModalSecId(null)}
+            className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div>
+                  <div className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400">
+                    Раздел {sec.id} из 26
+                  </div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 leading-snug mt-0.5">
+                    {sec.title}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSectionResumeModalSecId(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs sm:text-sm">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    Сохранённый прогресс раздела:
+                  </span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                    {info.answeredCount} из {info.totalCount} вопр.
+                  </span>
+                </div>
+
+                <div className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-blue-600 transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        (info.answeredCount / Math.max(1, info.totalCount)) * 100
+                      )}%`,
+                    }}
+                  />
+                </div>
+
+                {info.resumeQuestion && (
+                  <div className="pt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      Точка продолжения — вопрос №{info.resumeIndex + 1} (
+                      {info.resumeQuestion.id}):
+                    </span>{' '}
+                    <span className="line-clamp-2 italic">
+                      «{info.resumeQuestion.text}»
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetSecId = sectionResumeModalSecId;
+                    setSectionResumeModalSecId(null);
+                    startSectionSession(targetSecId, false, undefined, 'resume');
+                  }}
+                  className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                >
+                  <Play className="w-4 h-4 fill-current shrink-0" />
+                  <span>
+                    Продолжить с вопроса №{info.resumeIndex + 1} (
+                    {info.resumeQuestion?.id})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetSecId = sectionResumeModalSecId;
+                    setSectionResumeModalSecId(null);
+                    startSectionSession(targetSecId, false, undefined, 'restart');
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span>Начать заново (с 1-го вопроса)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Fast Search Across All 417 Questions Modal */}
       <SearchModal
         isOpen={searchModalOpen}
@@ -1833,6 +2191,14 @@ export default function App() {
             setCurrentUser({ ...auth.currentUser });
           }
         }}
+      />
+
+      {/* Support & Question Correction Modal (Direct Telegram Bot Delivery) */}
+      <SupportModal
+        isOpen={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
+        currentUser={currentUser}
+        initialQuestionRef={supportQuestionRef}
       />
     </div>
   );

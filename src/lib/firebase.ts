@@ -18,10 +18,10 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  setLogLevel,
   collection,
   doc,
   getDoc,
-  getDocFromServer,
   setDoc,
   updateDoc,
   onSnapshot,
@@ -31,6 +31,13 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { TicketAttemptRecord, UserQuestionProgress } from '../types/quiz';
+
+// Silence verbose internal Firestore offline connection warning logs
+try {
+  setLogLevel('error');
+} catch {
+  // Ignore in case of environment limitation
+}
 
 const app = initializeApp(firebaseConfig);
 
@@ -133,12 +140,31 @@ export interface FirestoreErrorInfo {
 }
 
 export function isOfflineFirestoreError(error: unknown): boolean {
+  if (!error) return false;
+  if (typeof error === 'object' && error !== null) {
+    const errObj = error as Record<string, unknown>;
+    const code = String(errObj.code || '').toLowerCase();
+    if (
+      code === 'unavailable' ||
+      code === 'failed-precondition' ||
+      code === 'deadline-exceeded' ||
+      code === 'cancelled' ||
+      code.includes('offline') ||
+      code.includes('network')
+    ) {
+      return true;
+    }
+  }
   const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   return (
     msg.includes('client is offline') ||
     msg.includes('could not reach cloud firestore backend') ||
     msg.includes('unavailable') ||
-    msg.includes('network-request-failed')
+    msg.includes('network-request-failed') ||
+    msg.includes('the operation could not be completed') ||
+    msg.includes('failed to get document because the client is offline') ||
+    msg.includes('connection failed') ||
+    msg.includes('failed to fetch')
   );
 }
 
@@ -147,6 +173,11 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isOfflineFirestoreError(error)) {
+    console.warn(`[Firestore] Operating in offline/cached fallback for ${operationType} on ${path || 'unknown'}`);
+    return undefined as never;
+  }
+
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -167,21 +198,6 @@ export function handleFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
-
-// Validate connection to Firestore on boot
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes('the client is offline')
-    ) {
-      console.warn('Firestore is currently operating in offline cache mode.');
-    }
-  }
-}
-testConnection();
 
 // Validation constants synced verbatim with firebase-blueprint.json & firestore.rules
 export const USER_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;

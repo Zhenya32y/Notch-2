@@ -59,6 +59,10 @@ import {
   isOfflineFirestoreError,
   OperationType,
   isUserAdmin,
+  savePersistedAuthUser,
+  loadPersistedAuthUser,
+  loadPersistedEmailCredentials,
+  signInWithEmailAndPassword,
   User,
 } from './lib/firebase';
 
@@ -143,8 +147,11 @@ export default function App() {
     useState<QuizSessionConfig | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
 
-  // Firebase Auth & Cloud Sync State
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  // Firebase Auth & Cloud Sync State (restored synchronously from localStorage so session never drops on site close)
+  const [currentUser, setCurrentUser] = useState<User | null>(() =>
+    loadPersistedAuthUser()
+  );
+  const [firebaseLiveUid, setFirebaseLiveUid] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<
@@ -153,7 +160,9 @@ export default function App() {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const isApplyingRemoteRef = React.useRef<boolean>(false);
   const initialCloudMergeDoneRef = React.useRef<string | null>(null);
-  const previousUidRef = React.useRef<string | null>(null);
+  const previousUidRef = React.useRef<string | null>(
+    loadPersistedAuthUser()?.uid || null
+  );
 
   const clearLocalSessionStateOnSignOut = React.useCallback(() => {
     isApplyingRemoteRef.current = true;
@@ -180,28 +189,58 @@ export default function App() {
     }, 150);
   }, []);
 
-  // Track Firebase Auth State
+  // Track Firebase Auth State & guarantee persistent login until explicit sign-out
   useEffect(() => {
+    let reauthAttempted = false;
     const unsub = onAuthStateChanged(auth, (user) => {
-      const prevUid = previousUidRef.current;
-      const nextUid = user?.uid || null;
-
-      if (prevUid && !nextUid) {
-        // User signed out -> reset screen to clean questions
-        clearLocalSessionStateOnSignOut();
-      } else if (prevUid && nextUid && prevUid !== nextUid) {
-        // Switched directly to another account -> clear previous user's local cache before loading new user
-        clearLocalSessionStateOnSignOut();
+      if (user) {
+        const prevUid = previousUidRef.current;
+        if (prevUid && prevUid !== user.uid) {
+          // Switched directly to another account -> clear previous user's local cache before loading new user
+          clearLocalSessionStateOnSignOut();
+        }
+        previousUidRef.current = user.uid;
+        savePersistedAuthUser(user);
+        setCurrentUser(user);
+        setFirebaseLiveUid(user.uid);
+        setAuthReady(true);
+        return;
       }
 
-      previousUidRef.current = nextUid;
-      setCurrentUser(user);
+      // If Firebase returned null (e.g. offline, VPN off, or browser cleared IndexedDB),
+      // keep the user signed in from their persistent localStorage session!
+      const persistedUser = loadPersistedAuthUser();
+      if (persistedUser) {
+        previousUidRef.current = persistedUser.uid;
+        setCurrentUser(persistedUser);
+        setFirebaseLiveUid(null);
+        setAuthReady(true);
+
+        if (!reauthAttempted) {
+          reauthAttempted = true;
+          const savedCreds = loadPersistedEmailCredentials();
+          if (savedCreds) {
+            signInWithEmailAndPassword(
+              auth,
+              savedCreds.email,
+              savedCreds.password
+            ).catch(() => {});
+          }
+        }
+        return;
+      }
+
+      // Only if the user explicitly signed out (no persisted session left)
+      if (previousUidRef.current) {
+        clearLocalSessionStateOnSignOut();
+      }
+      previousUidRef.current = null;
+      setCurrentUser(null);
+      setFirebaseLiveUid(null);
       setAuthReady(true);
-      if (!user) {
-        initialCloudMergeDoneRef.current = null;
-        setSyncStatus('idle');
-        setLastSyncedAt(null);
-      }
+      initialCloudMergeDoneRef.current = null;
+      setSyncStatus('idle');
+      setLastSyncedAt(null);
     });
     return () => unsub();
   }, [clearLocalSessionStateOnSignOut]);
@@ -214,6 +253,10 @@ export default function App() {
     saveUserProgressToCloud(currentUser, progressMap, ticketRecords).catch(
       () => {}
     );
+
+    if (firebaseLiveUid !== currentUser.uid) {
+      return;
+    }
 
     const docPath = `userProgress/${currentUser.uid}`;
     const docRef = doc(db, 'userProgress', currentUser.uid);
@@ -287,7 +330,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [authReady, currentUser]);
+  }, [authReady, currentUser, firebaseLiveUid]);
 
   // Global keyboard shortcut Ctrl+K / Cmd+K to open fast search modal
   useEffect(() => {
@@ -2229,15 +2272,21 @@ export default function App() {
           setActiveTab('admin_users');
         }}
         onUserUpdated={() => {
-          if (!auth.currentUser) {
+          const persisted = loadPersistedAuthUser();
+          if (!auth.currentUser && !persisted) {
             previousUidRef.current = null;
+            setFirebaseLiveUid(null);
             clearLocalSessionStateOnSignOut();
             setCurrentUser(null);
             if (activeTab === 'admin_users') {
               setActiveTab('test');
             }
-          } else {
+          } else if (auth.currentUser) {
+            savePersistedAuthUser(auth.currentUser);
+            setFirebaseLiveUid(auth.currentUser.uid);
             setCurrentUser({ ...auth.currentUser });
+          } else if (persisted) {
+            setCurrentUser(persisted);
           }
         }}
       />

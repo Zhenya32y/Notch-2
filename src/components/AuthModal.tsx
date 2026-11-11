@@ -28,6 +28,9 @@ import {
   signOut,
   sanitizeDisplayName,
   isUserAdmin,
+  savePersistedAuthUser,
+  savePersistedEmailCredentials,
+  clearPersistedAuthSession,
   User,
 } from '../lib/firebase';
 
@@ -188,20 +191,46 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           setLoading(false);
           return;
         }
-        const cred = await createUserWithEmailAndPassword(
+        try {
+          const cred = await createUserWithEmailAndPassword(
+            auth,
+            trimmedEmail,
+            password
+          );
+          const cleanName = sanitizeDisplayName(displayName, trimmedEmail);
+          await updateProfile(cred.user, { displayName: cleanName });
+          savePersistedAuthUser(auth.currentUser || cred.user);
+          savePersistedEmailCredentials(trimmedEmail, password);
+          await sendEmailVerification(cred.user).catch(() => {});
+          onUserUpdated();
+          setInfoMessage(
+            `Аккаунт создан! Мы отправили ссылку для подтверждения на ${trimmedEmail}. Подтвердите почту, чтобы включить облачную запись прогресса.`
+          );
+        } catch (regErr) {
+          const regMsg = regErr instanceof Error ? regErr.message : String(regErr || '');
+          if (regMsg.includes('auth/email-already-in-use')) {
+            // Automatically sign in if the account already exists with this password
+            const cred = await signInWithEmailAndPassword(
+              auth,
+              trimmedEmail,
+              password
+            );
+            savePersistedAuthUser(cred.user);
+            savePersistedEmailCredentials(trimmedEmail, password);
+            onUserUpdated();
+            onClose();
+            return;
+          }
+          throw regErr;
+        }
+      } else {
+        const cred = await signInWithEmailAndPassword(
           auth,
           trimmedEmail,
           password
         );
-        const cleanName = sanitizeDisplayName(displayName, trimmedEmail);
-        await updateProfile(cred.user, { displayName: cleanName });
-        await sendEmailVerification(cred.user);
-        onUserUpdated();
-        setInfoMessage(
-          `Аккаунт создан! Мы отправили ссылку для подтверждения на ${trimmedEmail}. Подтвердите почту, чтобы включить облачную запись прогресса.`
-        );
-      } else {
-        await signInWithEmailAndPassword(auth, trimmedEmail, password);
+        savePersistedAuthUser(cred.user);
+        savePersistedEmailCredentials(trimmedEmail, password);
         onUserUpdated();
         onClose();
       }
@@ -234,11 +263,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      savePersistedAuthUser(cred.user);
       onUserUpdated();
       onClose();
     } catch (err) {
-      setErrorMessage(translateAuthError(err));
+      // In Safari / Chrome with Cross-Origin-Opener-Policy (COOP), the popup can close
+      // a few milliseconds before auth.currentUser finishes populating. Wait briefly and check:
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (auth.currentUser) {
+        savePersistedAuthUser(auth.currentUser);
+        onUserUpdated();
+        onClose();
+        return;
+      }
+
+      const rawMsg = err instanceof Error ? err.message : String(err || '');
+      const isPopupClosedOrBlocked =
+        rawMsg.includes('auth/popup-closed-by-user') ||
+        rawMsg.includes('auth/cancelled-popup-request') ||
+        rawMsg.includes('auth/popup-blocked');
+
+      if (isPopupClosedOrBlocked) {
+        // Show the dedicated recovery card right below the Google button without polluting the Email form above
+        setPopupErrorHint(true);
+      } else {
+        setErrorMessage(translateAuthError(err));
+      }
     } finally {
       setLoading(false);
     }
@@ -264,6 +315,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       await auth.currentUser.reload();
       await auth.currentUser.getIdToken(true);
+      savePersistedAuthUser(auth.currentUser);
       onUserUpdated();
       if (auth.currentUser.emailVerified) {
         await onForceSync();
@@ -300,7 +352,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSignOut = async () => {
     setLoading(true);
     try {
-      await signOut(auth);
+      clearPersistedAuthSession();
+      await signOut(auth).catch(() => {});
       onUserUpdated();
       onClose();
     } finally {

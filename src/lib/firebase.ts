@@ -1,6 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  browserPopupRedirectResolver,
+  setPersistence,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -58,16 +63,119 @@ try {
 }
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+
+// Initialize Auth with browserLocalPersistence first so sessions survive browser/tab restarts indefinitely
+function createPersistentAuth() {
+  try {
+    return initializeAuth(app, {
+      persistence: [browserLocalPersistence, indexedDBLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    const existingAuth = getAuth(app);
+    setPersistence(existingAuth, browserLocalPersistence).catch(() => {});
+    return existingAuth;
+  }
+}
+
+export const auth = createPersistentAuth();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 // Handle redirect result if user signed in via signInWithRedirect on mobile/in-app browser
-getRedirectResult(auth).catch(() => {});
+getRedirectResult(auth)
+  .then((res) => {
+    if (res?.user) {
+      savePersistedAuthUser(res.user);
+    }
+  })
+  .catch(() => {});
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const ADMIN_EMAIL = 'akimovzont@gmail.com';
 const LOCAL_ACCOUNTS_MIRROR_KEY = 'eesis_accounts_mirror_v1';
+const PERSISTED_AUTH_USER_KEY = 'eesis_persisted_auth_user_v1';
+const PERSISTED_AUTH_CREDS_KEY = 'eesis_persisted_auth_creds_v1';
+
+export function savePersistedAuthUser(user: User | null | undefined): void {
+  if (!user || !user.uid) return;
+  try {
+    const snapshot = {
+      uid: user.uid,
+      email: user.email || null,
+      displayName: user.displayName || null,
+      emailVerified: Boolean(user.emailVerified),
+      isAnonymous: Boolean(user.isAnonymous),
+      providerData: Array.isArray(user.providerData)
+        ? user.providerData.map((p) => ({
+            providerId: p?.providerId || 'password',
+            email: p?.email || user.email || null,
+            displayName: p?.displayName || user.displayName || null,
+          }))
+        : [],
+    };
+    localStorage.setItem(PERSISTED_AUTH_USER_KEY, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadPersistedAuthUser(): User | null {
+  try {
+    const raw = localStorage.getItem(PERSISTED_AUTH_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid) return null;
+    return parsed as unknown as User;
+  } catch {
+    return null;
+  }
+}
+
+export function savePersistedEmailCredentials(
+  email: string,
+  password: string
+): void {
+  try {
+    if (!email || !password) return;
+    localStorage.setItem(
+      PERSISTED_AUTH_CREDS_KEY,
+      JSON.stringify({ email, password })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadPersistedEmailCredentials(): {
+  email: string;
+  password: string;
+} | null {
+  try {
+    const raw = localStorage.getItem(PERSISTED_AUTH_CREDS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.email === 'string' &&
+      typeof parsed.password === 'string'
+    ) {
+      return { email: parsed.email, password: parsed.password };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPersistedAuthSession(): void {
+  try {
+    localStorage.removeItem(PERSISTED_AUTH_USER_KEY);
+    localStorage.removeItem(PERSISTED_AUTH_CREDS_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function isUserAdmin(user: User | null | undefined): boolean {
   return Boolean(
@@ -364,7 +472,11 @@ export async function saveUserProgressToCloud(
     });
   }
 
-  if (!user.emailVerified) {
+  if (
+    !user.emailVerified ||
+    !auth.currentUser ||
+    auth.currentUser.uid !== user.uid
+  ) {
     return;
   }
 
@@ -777,6 +889,8 @@ export async function createSupportTicket(params: {
   if (
     params.user &&
     params.user.emailVerified &&
+    auth.currentUser &&
+    auth.currentUser.uid === params.user.uid &&
     USER_ID_REGEX.test(params.user.uid)
   ) {
     const docPath = `supportTickets/${ticketId}`;
@@ -877,7 +991,13 @@ export function subscribeToSupportTickets(
 
   emitMerged();
 
-  if (user && user.emailVerified && USER_ID_REGEX.test(user.uid)) {
+  if (
+    user &&
+    user.emailVerified &&
+    auth.currentUser &&
+    auth.currentUser.uid === user.uid &&
+    USER_ID_REGEX.test(user.uid)
+  ) {
     const colRef = collection(db, 'supportTickets');
     const q = isUserAdmin(user)
       ? colRef

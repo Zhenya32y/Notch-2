@@ -74,6 +74,7 @@ interface QuizRunnerProps {
     answersMap: Record<string, QuestionAnswerState>
   ) => void;
   onOpenSupport?: (questionId?: string) => void;
+  onFinishSection?: () => void;
   onExit: () => void;
   onRestartSession: (newQuestions?: QuestionItem[], newMode?: QuizSessionMode) => void;
 }
@@ -86,6 +87,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   onFinishTicket,
   onSectionStateChange,
   onOpenSupport,
+  onFinishSection,
   onExit,
   onRestartSession,
 }) => {
@@ -550,11 +552,18 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
           <button
-            onClick={onExit}
+            type="button"
+            onClick={() =>
+              session.mode === 'section' && onFinishSection
+                ? onFinishSection()
+                : onExit()
+            }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
-            <span>К списку</span>
+            <span>
+              {session.mode === 'section' ? 'К списку разделов' : 'К списку'}
+            </span>
           </button>
           <div>
             <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 leading-tight">
@@ -735,6 +744,10 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                       : 'Экзамен успешно сдан!'
                     : examFailedReason
                     ? 'Время тренировки истекло (25 минут)'
+                    : session.mode === 'section'
+                    ? stats.mistakes === 0
+                      ? 'Раздел полностью пройден без единой ошибки!'
+                      : `Раздел завершён: допущено ошибок — ${stats.mistakes}`
                     : stats.mistakes === 0
                     ? 'Все вопросы пройдены без единой ошибки!'
                     : `Тренировка завершена: допущено ошибок — ${stats.mistakes}`}
@@ -759,8 +772,19 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {session.mode === 'section' && (
+                <button
+                  type="button"
+                  onClick={() => (onFinishSection ? onFinishSection() : onExit())}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer shadow-xs"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Завершить раздел</span>
+                </button>
+              )}
               {mistakeQuestionsInSession.length > 0 && (
                 <button
+                  type="button"
                   onClick={() =>
                     onRestartSession(mistakeQuestionsInSession, 'mistakes')
                   }
@@ -770,6 +794,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => onRestartSession()}
                 className="px-4 py-2 rounded-lg text-sm font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
@@ -1255,18 +1280,25 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                     : `Ответить (${draftSelection.length} выбр.)`}
                 </button>
               )
-            ) : (
-              stats.unanswered > 0 && (
-                <button
-                  type="button"
-                  onClick={goToNextQuestion}
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
-                >
-                  <span>Следующий вопрос</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              )
-            )}
+            ) : stats.unanswered > 0 ? (
+              <button
+                type="button"
+                onClick={goToNextQuestion}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
+              >
+                <span>Следующий вопрос</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            ) : session.mode === 'section' ? (
+              <button
+                type="button"
+                onClick={() => (onFinishSection ? onFinishSection() : onExit())}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer shadow-xs"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Завершить раздел</span>
+              </button>
+            ) : null}
           </div>
         </div>
       </div>

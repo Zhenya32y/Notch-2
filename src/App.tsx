@@ -956,6 +956,11 @@ export default function App() {
               setSupportQuestionRef(questionId || '');
               setSupportModalOpen(true);
             }}
+            onFinishSection={() => {
+              setActiveSession(null);
+              setActiveTab('sections');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onExit={() => setActiveSession(null)}
             onRestartSession={(customQuestions, customMode) => {
               if (customQuestions && customMode) {

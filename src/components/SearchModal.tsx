@@ -241,11 +241,18 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       <span>Раздел {q.sectionId} ({sec?.shortTag})</span>
                       <span>·</span>
                       <span>{q.sourceRef}</span>
-                      {isQuestionNotInLecture(q) && (
-                        <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
-                          <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-                          <span>Нет в лекции</span>
+                      {q.unreliableBadge ? (
+                        <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
+                          <span>{q.unreliableBadge}</span>
                         </span>
+                      ) : (
+                        isQuestionNotInLecture(q) && (
+                          <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                            <span>Нет в лекции</span>
+                          </span>
+                        )
                       )}
                     </div>
 
@@ -357,6 +364,16 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {q.unreliableNote && (
+                    <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div>
+                        <strong>{q.unreliableBadge || 'Недостоверный ответ'}:</strong>{' '}
+                        {q.unreliableNote}
+                      </div>
                     </div>
                   )}
 

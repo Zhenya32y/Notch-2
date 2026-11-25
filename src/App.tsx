@@ -1691,12 +1691,18 @@ export default function App() {
                         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2">
-                          <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
                               Вопрос {q.id}
-                            </span>{' '}
-                            · Раздел {q.sectionId} ({sec?.shortTag}) ·{' '}
+                            </span>
+                            <span>· Раздел {q.sectionId} ({sec?.shortTag}) ·</span>
                             <span>{q.sourceRef}</span>
+                            {q.unreliableBadge && (
+                              <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
+                                <span>{q.unreliableBadge}</span>
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-3">
                             <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
@@ -1793,6 +1799,16 @@ export default function App() {
                           </div>
                         )}
 
+                        {q.unreliableNote && (
+                          <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm text-rose-900 dark:text-rose-200 flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                            <div>
+                              <strong>{q.unreliableBadge || 'Недостоверный ответ'}:</strong>{' '}
+                              {q.unreliableNote}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
                           <strong className="text-slate-900 dark:text-slate-100">
                             Разбор по конспекту ({q.sourceRef}):{' '}
@@ -1861,12 +1877,18 @@ export default function App() {
                         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2">
-                          <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
                               Вопрос {q.id}
-                            </span>{' '}
-                            · Раздел {q.sectionId} ({sec?.shortTag}) ·{' '}
+                            </span>
+                            <span>· Раздел {q.sectionId} ({sec?.shortTag}) ·</span>
                             <span>{q.sourceRef}</span>
+                            {q.unreliableBadge && (
+                              <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
+                                <span>{q.unreliableBadge}</span>
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-3">
                             <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
@@ -1955,6 +1977,16 @@ export default function App() {
                                 </div>
                               );
                             })}
+                          </div>
+                        )}
+
+                        {q.unreliableNote && (
+                          <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm text-rose-900 dark:text-rose-200 flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                            <div>
+                              <strong>{q.unreliableBadge || 'Недостоверный ответ'}:</strong>{' '}
+                              {q.unreliableNote}
+                            </div>
                           </div>
                         )}
 

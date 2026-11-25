@@ -813,12 +813,20 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
               Вопрос {currentQuestion.id}
             </span>
-            {currentAnswerState?.submitted && isQuestionNotInLecture(currentQuestion) && (
-              <span className="ml-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>Нет в лекции</span>
+            {currentQuestion.unreliableBadge && (!isExamMode || currentAnswerState?.submitted) && (
+              <span className="ml-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                <span>{currentQuestion.unreliableBadge}</span>
               </span>
             )}
+            {currentAnswerState?.submitted &&
+              isQuestionNotInLecture(currentQuestion) &&
+              !currentQuestion.unreliableBadge && (
+                <span className="ml-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>Нет в лекции</span>
+                </span>
+              )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -1347,7 +1355,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 </span>
               </div>
 
-              {isQuestionNotInLecture(currentQuestion) && (
+              {isQuestionNotInLecture(currentQuestion) && !currentQuestion.unreliableNote && (
                 <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <div>
@@ -1356,11 +1364,21 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 </div>
               )}
 
+              {currentQuestion.unreliableNote && (
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm text-rose-900 dark:text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>{currentQuestion.unreliableBadge || 'Недостоверный ответ'}:</strong>{' '}
+                    {currentQuestion.unreliableNote}
+                  </div>
+                </div>
+              )}
+
               <p className="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">
                 {currentQuestion.explanation}
               </p>
 
-              {currentQuestion.hasWarning && (
+              {currentQuestion.hasWarning && !currentQuestion.unreliableNote && (
                 <div className="mt-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <span>

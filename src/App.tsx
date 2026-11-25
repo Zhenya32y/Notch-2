@@ -21,6 +21,7 @@ import {
   Search,
   X,
   MessageSquare,
+  ExternalLink,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -1202,27 +1203,39 @@ export default function App() {
             </div>
           </div>
 
-          {/* AI Disclaimer Notice on Main Screen */}
+          {/* Warning Notice & Google Drive Materials Link on Main Screen */}
           {activeTab !== 'admin_users' && (
-            <div className="bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-800/60 rounded-xl px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-amber-950 dark:text-amber-200">
-              <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                <span className="font-semibold">
-                  Важно: за ответы и пояснения на сайте отвечает искусственный интеллект.
-                </span>{' '}
-                ИИ может допускать неточности в расчётах и формулировках — обязательно сверяйте спорные вопросы с конспектами лекций, ПУЭ и ГОСТ. Если заметите ошибку, сообщите через кнопку{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSupportQuestionRef('');
-                    setSupportModalOpen(true);
-                  }}
-                  className="font-semibold underline decoration-amber-500/70 hover:text-amber-700 dark:hover:text-amber-100 cursor-pointer"
-                >
-                  «Поддержка»
-                </button>
-                .
+            <div className="bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-800/60 rounded-xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-amber-950 dark:text-amber-200">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <span className="font-semibold">
+                    Важно: ответы и пояснения на сайте могут быть неверными.
+                  </span>{' '}
+                  Обязательно читайте и сверяйте спорные вопросы с учебником, конспектами лекций, ПУЭ и ГОСТ в папке с материалами. Если заметите ошибку, сообщите через кнопку{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSupportQuestionRef('');
+                      setSupportModalOpen(true);
+                    }}
+                    className="font-semibold underline decoration-amber-500/70 hover:text-amber-700 dark:hover:text-amber-100 cursor-pointer"
+                  >
+                    «Поддержка»
+                  </button>
+                  .
+                </div>
               </div>
+
+              <a
+                href="https://drive.google.com/drive/folders/1LvcVQeeLYJs9antsxa5mnfg4HBeb_g66?usp=sharing"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-2xs whitespace-nowrap shrink-0 transition-colors self-start sm:self-center"
+              >
+                <span>Материалы на Google Диске</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
             </div>
           )}
 

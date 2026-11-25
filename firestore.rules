@@ -228,6 +228,28 @@ service cloud.firestore {
         ]);
     }
 
+    // Pillar 2 & 5: Validation Blueprint for AppConfig (Telegram bot chatIds routing)
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+          'configId',
+          'chatIds',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'configId',
+          'chatIds',
+          'updatedAt'
+        ])
+        && isValidId(data.configId)
+        && data.chatIds is list
+        && data.chatIds.size() >= 1
+        && data.chatIds.size() <= 10
+        && data.chatIds[0] is string
+        && data.chatIds[0].size() >= 1
+        && data.chatIds[0].size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
     // Collection: /admins/{adminId}
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
@@ -315,6 +337,30 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(ticketId)
         && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Collection: /appConfig/{configId} (Public read of non-PII bot routing IDs, admin-only write)
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && isValidId(configId)
+        && isValidAppConfig(incoming())
+        && incoming().configId == configId
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(configId)
+        && isValidAppConfig(incoming())
+        && incoming().configId == existing().configId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'chatIds',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(configId);
     }
   }
 }

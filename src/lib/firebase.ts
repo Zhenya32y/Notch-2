@@ -1051,6 +1051,66 @@ export function subscribeToSupportTickets(
   };
 }
 
+export async function loadCloudTelegramChatIds(): Promise<string[]> {
+  try {
+    const snap = await getDoc(doc(db, 'appConfig', 'telegram'));
+    if (!snap.exists()) return [];
+    const data = snap.data();
+    if (!data || !Array.isArray(data.chatIds)) return [];
+    return data.chatIds
+      .map((id) => String(id).trim())
+      .filter((id) => id.length >= 1 && id.length <= 40)
+      .slice(0, 10);
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) return [];
+    return [];
+  }
+}
+
+export async function saveCloudTelegramChatIds(chatIds: string[]): Promise<boolean> {
+  if (
+    !auth.currentUser ||
+    !auth.currentUser.emailVerified ||
+    !isUserAdmin(auth.currentUser)
+  ) {
+    return false;
+  }
+
+  const cleaned = Array.from(
+    new Set(
+      chatIds
+        .map((id) => String(id).trim())
+        .filter((id) => id.length >= 1 && id.length <= 40)
+    )
+  ).slice(0, 10);
+
+  if (cleaned.length === 0) return false;
+
+  const docPath = 'appConfig/telegram';
+  const docRef = doc(db, 'appConfig', 'telegram');
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      await setDoc(docRef, {
+        configId: 'telegram',
+        chatIds: cleaned,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(docRef, {
+        chatIds: cleaned,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    if (!isOfflineFirestoreError(error)) {
+      handleFirestoreError(error, OperationType.WRITE, docPath);
+    }
+    return false;
+  }
+}
+
 export {
   signInWithPopup,
   signInWithRedirect,

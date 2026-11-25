@@ -28,6 +28,7 @@ import {
   discoverTelegramChatIds,
   addManualTelegramChatId,
   sendSupportMessageToTelegram,
+  sendTelegramTestMessage,
 } from '../lib/telegram';
 
 interface SupportModalProps {
@@ -74,12 +75,15 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitSuccess, setSubmitSuccess] = useState<boolean>(false);
   const [sentViaTelegram, setSentViaTelegram] = useState<boolean>(false);
+  const [deliveryWarning, setDeliveryWarning] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Telegram Bot State
   const [botInfo, setBotInfo] = useState<TelegramBotInfo | null>(null);
   const [detectedChatIds, setDetectedChatIds] = useState<string[]>([]);
   const [manualChatIdInput, setManualChatIdInput] = useState<string>('');
+  const [tgActionStatus, setTgActionStatus] = useState<string | null>(null);
+  const [tgChecking, setTgChecking] = useState<boolean>(false);
 
   // Tickets list state
   const [tickets, setTickets] = useState<SupportTicketRecord[]>([]);
@@ -90,7 +94,9 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setSubmitSuccess(false);
+    setDeliveryWarning(null);
     setErrorMsg(null);
+    setTgActionStatus(null);
     if (initialQuestionRef) {
       setQuestionRef(initialQuestionRef);
       setCategory('question_issue');
@@ -110,10 +116,10 @@ export const SupportModal: React.FC<SupportModalProps> = ({
     fetchTelegramBotInfo().then((info) => {
       if (info) setBotInfo(info);
     });
-    discoverTelegramChatIds().then((ids) => {
+    discoverTelegramChatIds(isAdmin).then((ids) => {
       setDetectedChatIds(ids);
     });
-  }, [isOpen, initialQuestionRef, currentUser]);
+  }, [isOpen, initialQuestionRef, currentUser, isAdmin]);
 
   // Subscribe to support tickets
   useEffect(() => {
@@ -171,6 +177,14 @@ export const SupportModal: React.FC<SupportModalProps> = ({
       ]);
 
       setSentViaTelegram(tgResult.sentToTelegram);
+      if (!tgResult.sentToTelegram) {
+        setDeliveryWarning(
+          tgResult.errorDetail ||
+            'Не удалось доставить уведомление в Telegram (сообщение сохранено в истории).'
+        );
+      } else {
+        setDeliveryWarning(null);
+      }
       if (tgResult.chatIds.length > 0) {
         setDetectedChatIds(tgResult.chatIds);
       }
@@ -186,12 +200,58 @@ export const SupportModal: React.FC<SupportModalProps> = ({
     }
   };
 
-  const handleAdminAddChatId = () => {
+  const handleAdminAddChatId = async () => {
     const clean = manualChatIdInput.trim();
     if (!clean) return;
-    const updated = addManualTelegramChatId(clean);
-    setDetectedChatIds(updated);
-    setManualChatIdInput('');
+    setTgChecking(true);
+    setTgActionStatus(null);
+    try {
+      const updated = await addManualTelegramChatId(clean, isAdmin);
+      setDetectedChatIds(updated);
+      setManualChatIdInput('');
+      setTgActionStatus(
+        `Chat ID ${clean} сохранён в облако — теперь сообщения от всех пользователей будут приходить вам в Telegram.`
+      );
+    } finally {
+      setTgChecking(false);
+    }
+  };
+
+  const handleAdminRefreshTelegram = async () => {
+    setTgChecking(true);
+    setTgActionStatus(null);
+    try {
+      const ids = await discoverTelegramChatIds(isAdmin);
+      setDetectedChatIds(ids);
+      if (ids.length > 0) {
+        setTgActionStatus(
+          `Найдено и сохранено для всех пользователей: Chat ID ${ids.join(', ')}.`
+        );
+      } else {
+        setTgActionStatus(
+          'Пока пусто. Откройте бота в Telegram, нажмите /start (или напишите любое сообщение) и нажмите «Проверить» снова.'
+        );
+      }
+    } finally {
+      setTgChecking(false);
+    }
+  };
+
+  const handleAdminTestTelegram = async () => {
+    setTgChecking(true);
+    setTgActionStatus(null);
+    try {
+      const res = await sendTelegramTestMessage(detectedChatIds);
+      if (res.ok) {
+        setTgActionStatus('✅ Тестовое сообщение отправлено! Проверьте Telegram.');
+      } else {
+        setTgActionStatus(
+          `❌ Ошибка отправки в Telegram: ${res.errorDetail || 'неизвестная ошибка'}`
+        );
+      }
+    } finally {
+      setTgChecking(false);
+    }
   };
 
   const handleAdminSendReply = async (
@@ -342,35 +402,62 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 </div>
 
                 {botLink && (
-                  <a
-                    href={botLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      window.setTimeout(() => {
-                        discoverTelegramChatIds().then(setDetectedChatIds);
-                      }, 3000);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors"
-                  >
-                    <span>Открыть бота в Telegram</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={botLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        window.setTimeout(() => {
+                          discoverTelegramChatIds(isAdmin).then(setDetectedChatIds);
+                        }, 3000);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors"
+                    >
+                      <span>Открыть @{botInfo?.username}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <button
+                      type="button"
+                      disabled={tgChecking}
+                      onClick={handleAdminRefreshTelegram}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      {tgChecking ? 'Проверка...' : 'Проверить /start'}
+                    </button>
+                    {detectedChatIds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={tgChecking}
+                        onClick={handleAdminTestTelegram}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+                      >
+                        Тест отправки
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
               {detectedChatIds.length === 0 && (
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Чтобы бот начал пересылать сообщения в ваш личный чат Telegram,
-                  владельцу бота достаточно один раз открыть бота{' '}
+                  <strong>Почему сообщения пока не приходят:</strong> Telegram хранит историю
+                  нажатий /start только 24 часа, поэтому сейчас список получателей пуст.
+                  Откройте{' '}
                   {botInfo?.username ? (
                     <strong>@{botInfo.username}</strong>
                   ) : (
-                    'в Telegram'
-                  )}{' '}
-                  и нажать кнопку <strong>Start (/start)</strong>, либо указать
-                  свой Chat ID ниже:
+                    'бота в Telegram'
+                  )}
+                  , нажмите <strong>Start (/start)</strong> и кликните{' '}
+                  <strong>«Проверить /start»</strong> (или введите свой числовой Chat ID ниже — он сохранится в облаке для всех пользователей навсегда):
                 </p>
+              )}
+
+              {tgActionStatus && (
+                <div className="p-2.5 rounded-lg bg-white/90 dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-slate-800 dark:text-slate-200">
+                  {tgActionStatus}
+                </div>
               )}
 
               <div className="flex items-center gap-2 pt-1">
@@ -378,11 +465,12 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                   type="text"
                   value={manualChatIdInput}
                   onChange={(e) => setManualChatIdInput(e.target.value)}
-                  placeholder="Ваш Telegram Chat ID (необязательно, определяется автоматически после /start)"
+                  placeholder="Ваш Telegram Chat ID (напр. 123456789 — сохраняется в облако)"
                   className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
                 />
                 <button
                   type="button"
+                  disabled={tgChecking}
                   onClick={handleAdminAddChatId}
                   className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold text-xs hover:opacity-90 cursor-pointer shrink-0"
                 >
@@ -395,19 +483,30 @@ export const SupportModal: React.FC<SupportModalProps> = ({
           {activeTab === 'new' ? (
             submitSuccess ? (
               <div className="py-8 px-4 text-center space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-7 h-7" />
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+                    sentViaTelegram
+                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {sentViaTelegram ? (
+                    <CheckCircle2 className="w-7 h-7" />
+                  ) : (
+                    <AlertCircle className="w-7 h-7" />
+                  )}
                 </div>
                 <div className="space-y-1.5 max-w-md mx-auto">
                   <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                     {sentViaTelegram
-                      ? 'Сообщение отправлено в поддержку!'
-                      : 'Ваше обращение отправлено!'}
+                      ? 'Сообщение доставлено в Telegram!'
+                      : 'Обращение сохранено локально'}
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                     {sentViaTelegram
-                      ? 'Спасибо! Ваше предложение по исправлению вопроса или замечание доставлено автору тренажёра.'
-                      : 'Спасибо! Ваше обращение сохранено и передано автору тренажёра.'}
+                      ? 'Спасибо! Ваше предложение по исправлению вопроса или замечание отправлено автору тренажёра в Telegram.'
+                      : deliveryWarning ||
+                        'Сообщение сохранено в истории обращений, но не удалось доставить его в Telegram.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">

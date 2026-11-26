@@ -158,6 +158,13 @@ export function checkAnswerCorrectness(
     return question.correctAnswers.every((ans, idx) => userAnswers[idx] === ans);
   }
 
+  if (question.type === 'single') {
+    return (
+      userAnswers.length === 1 &&
+      question.correctAnswers.includes(userAnswers[0])
+    );
+  }
+
   if (userAnswers.length !== question.correctAnswers.length) return false;
   const correctSet = new Set(question.correctAnswers);
   return userAnswers.every((ans) => correctSet.has(ans));
@@ -337,7 +344,9 @@ export function analyzeMistake(
         note:
           question.type === 'multiple'
             ? 'Верно отмеченный вариант (входит в правильный набор).'
-            : 'Единственно верный ответ выбран правильно.',
+            : question.correctAnswers.length > 1
+              ? 'Верный ответ выбран правильно (засчитывается любой из допустимых вариантов).'
+              : 'Единственно верный ответ выбран правильно.',
       });
     } else if (isSelected && !isRight) {
       optionDiagnostics.push({
@@ -350,7 +359,7 @@ export function analyzeMistake(
             ? 'Ошибочно выбранный вариант — это утверждение/значение не подходит под условие вопроса.'
             : 'Вы выбрали этот вариант, но он неверный — см. пояснение по конспекту ниже.',
       });
-    } else if (!isSelected && isRight) {
+    } else if (!isSelected && isRight && !(question.type === 'single' && isCorrect)) {
       optionDiagnostics.push({
         optionId: opt.id,
         optionText: opt.text,
@@ -359,7 +368,9 @@ export function analyzeMistake(
         note:
           question.type === 'multiple'
             ? 'Упущен верный вариант! В вопросах с множественным выбором необходимо отметить все правильные пункты без исключения.'
-            : 'Именно этот вариант является правильным ответом на вопрос.',
+            : question.correctAnswers.length > 1
+              ? 'Этот вариант также является допустимым верным ответом на вопрос.'
+              : 'Именно этот вариант является правильным ответом на вопрос.',
       });
     }
   });
@@ -377,11 +388,22 @@ export function analyzeMistake(
   if (!isCorrect) {
     if (question.type === 'single') {
       const chosenOpt = question.options.find((o) => o.id === userAnswers[0]);
-      const rightOpt = question.options.find(
-        (o) => o.id === question.correctAnswers[0]
-      );
-      headline = `Ошибка: выбран вариант «${userAnswers[0] || '—'}» вместо «${question.correctAnswers[0]}»`;
-      summaryReason = `Вы ответили «${chosenOpt ? chosenOpt.id + ') ' + chosenOpt.text : '—'}», однако правильным является вариант «${rightOpt ? rightOpt.id + ') ' + rightOpt.text : question.correctAnswers[0]}».`;
+      if (question.correctAnswers.length > 1) {
+        const rightOptsText = question.correctAnswers
+          .map((id) => {
+            const opt = question.options.find((o) => o.id === id);
+            return opt ? `«${opt.id}) ${opt.text}»` : `«${id}»`;
+          })
+          .join(' или ');
+        headline = `Ошибка: выбран вариант «${userAnswers[0] || '—'}» вместо «${question.correctAnswers.join('» или «')}»`;
+        summaryReason = `Вы ответили «${chosenOpt ? chosenOpt.id + ') ' + chosenOpt.text : '—'}», однако правильным является ${rightOptsText}.`;
+      } else {
+        const rightOpt = question.options.find(
+          (o) => o.id === question.correctAnswers[0]
+        );
+        headline = `Ошибка: выбран вариант «${userAnswers[0] || '—'}» вместо «${question.correctAnswers[0]}»`;
+        summaryReason = `Вы ответили «${chosenOpt ? chosenOpt.id + ') ' + chosenOpt.text : '—'}», однако правильным является вариант «${rightOpt ? rightOpt.id + ') ' + rightOpt.text : question.correctAnswers[0]}».`;
+      }
     } else {
       const parts: string[] = [];
       if (wrongSelectedCount > 0) {

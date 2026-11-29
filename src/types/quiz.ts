@@ -44,6 +44,7 @@ export interface UserQuestionProgress {
   lastMistakeAt?: number;
   lastAnsweredAt?: number;
   bookmarked?: boolean;
+  bookmarkUpdatedAt?: number;
 }
 
 export interface TicketAttemptRecord {

@@ -27,6 +27,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   setDoc,
   updateDoc,
   onSnapshot,
@@ -63,6 +64,11 @@ try {
 }
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+// Validate initial Firestore server reachability cleanly
+getDocFromServer(doc(db, 'test', 'connection')).catch(() => {
+  // Ignore connection probe failures when offline or blocked by rules
+});
 
 // Initialize Auth with browserLocalPersistence first so sessions survive browser/tab restarts indefinitely
 function createPersistentAuth() {
@@ -340,6 +346,7 @@ export function sanitizeQuestionsProgressMap(
       bookmarked: Boolean(val.bookmarked),
       ...(val.lastAnsweredAt ? { lastAnsweredAt: Number(val.lastAnsweredAt) } : {}),
       ...(val.lastMistakeAt ? { lastMistakeAt: Number(val.lastMistakeAt) } : {}),
+      ...(val.bookmarkUpdatedAt ? { bookmarkUpdatedAt: Number(val.bookmarkUpdatedAt) } : {}),
     };
   }
   return cleaned;
@@ -367,7 +374,7 @@ export function sanitizeTicketsProgressMap(
 
 /**
  * Merges local progress with cloud progress so the user never loses solved questions
- * when logging in from a new device.
+ * or bookmarks across devices.
  */
 export function mergeQuestionProgressMaps(
   localMap: Record<string, UserQuestionProgress>,
@@ -384,12 +391,40 @@ export function mergeQuestionProgressMaps(
 
     const localTime = localItem.lastAnsweredAt || 0;
     const cloudTime = cloudItem.lastAnsweredAt || 0;
-    const newer = localTime >= cloudTime ? localItem : cloudItem;
+    const localHasAnswer = localItem.status !== 'unseen' || (localItem.attempts || 0) > 0;
+    const cloudHasAnswer = cloudItem.status !== 'unseen' || (cloudItem.attempts || 0) > 0;
+
+    let newer: UserQuestionProgress;
+    if (localTime !== cloudTime) {
+      newer = localTime > cloudTime ? localItem : cloudItem;
+    } else if (localHasAnswer !== cloudHasAnswer) {
+      newer = localHasAnswer ? localItem : cloudItem;
+    } else {
+      newer = (localItem.attempts || 0) >= (cloudItem.attempts || 0) ? localItem : cloudItem;
+    }
+
+    const localBmTime = localItem.bookmarkUpdatedAt || 0;
+    const cloudBmTime = cloudItem.bookmarkUpdatedAt || 0;
+    let bookmarked: boolean;
+    let bookmarkUpdatedAt: number | undefined;
+
+    if (localBmTime > 0 || cloudBmTime > 0) {
+      if (localBmTime >= cloudBmTime) {
+        bookmarked = Boolean(localItem.bookmarked);
+        bookmarkUpdatedAt = localBmTime;
+      } else {
+        bookmarked = Boolean(cloudItem.bookmarked);
+        bookmarkUpdatedAt = cloudBmTime;
+      }
+    } else {
+      bookmarked = Boolean(localItem.bookmarked || cloudItem.bookmarked);
+    }
 
     merged[qId] = {
       ...newer,
       attempts: Math.max(localItem.attempts || 0, cloudItem.attempts || 0),
-      bookmarked: Boolean(localItem.bookmarked || cloudItem.bookmarked),
+      bookmarked,
+      ...(bookmarkUpdatedAt ? { bookmarkUpdatedAt } : {}),
     };
   }
 
@@ -425,35 +460,67 @@ export function mergeTicketRecordsMaps(
   return merged;
 }
 
+function areSerializedMapsEqual(a: unknown, b: unknown): boolean {
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+export interface SyncProgressResult {
+  syncedToServer: boolean;
+  reason?: 'invalid-user' | 'unverified' | 'no-auth' | 'offline';
+  mergedQuestions: Record<string, UserQuestionProgress>;
+  mergedTickets: Record<number, TicketAttemptRecord>;
+}
+
 export async function saveUserProgressToCloud(
   user: User,
   progressMap: Record<string, UserQuestionProgress>,
-  ticketRecords: Record<number, TicketAttemptRecord>
-): Promise<void> {
+  ticketRecords: Record<number, TicketAttemptRecord>,
+  options?: { forceReplace?: boolean; fetchFromServer?: boolean }
+): Promise<SyncProgressResult> {
   if (
     !user ||
     !user.uid ||
     user.uid.length > MAX_USER_ID_LENGTH ||
     !USER_ID_REGEX.test(user.uid)
   ) {
-    return;
+    return {
+      syncedToServer: false,
+      reason: 'invalid-user',
+      mergedQuestions: progressMap,
+      mergedTickets: ticketRecords,
+    };
   }
 
-  const sanitizedQuestions = sanitizeQuestionsProgressMap(progressMap);
-  const sanitizedTickets = sanitizeTicketsProgressMap(ticketRecords);
+  const computeStats = (
+    qMap: Record<string, UserQuestionProgress>,
+    tMap: Record<string, TicketAttemptRecord>
+  ) => {
+    let solvedCount = 0;
+    let mistakesCount = 0;
+    let bookmarkedCount = 0;
+    Object.values(qMap).forEach((p) => {
+      if (p.status === 'correct' || p.status === 'mastered') solvedCount++;
+      if (p.status === 'mistake') mistakesCount++;
+      if (p.bookmarked) bookmarkedCount++;
+    });
+    return {
+      boundedSolved: Math.min(500, solvedCount),
+      boundedMistakes: Math.min(500, mistakesCount),
+      boundedBookmarked: Math.min(500, bookmarkedCount),
+      passedTicketsCount: Math.min(
+        25,
+        Object.values(tMap).filter((t) => t.passed).length
+      ),
+    };
+  };
 
-  let solvedCount = 0;
-  let mistakesCount = 0;
-  let bookmarkedCount = 0;
-  Object.values(sanitizedQuestions).forEach((p) => {
-    if (p.status === 'correct' || p.status === 'mastered') solvedCount++;
-    if (p.status === 'mistake') mistakesCount++;
-    if (p.bookmarked) bookmarkedCount++;
-  });
-
-  const boundedSolved = Math.min(500, solvedCount);
-  const boundedMistakes = Math.min(500, mistakesCount);
-  const boundedBookmarked = Math.min(500, bookmarkedCount);
+  const initialSanitizedQ = sanitizeQuestionsProgressMap(progressMap);
+  const initialSanitizedT = sanitizeTicketsProgressMap(ticketRecords);
+  const initialStats = computeStats(initialSanitizedQ, initialSanitizedT);
   const displayName = sanitizeDisplayName(user.displayName, user.email);
   const authProvider = sanitizeAuthProvider(user);
 
@@ -464,71 +531,149 @@ export async function saveUserProgressToCloud(
       email: user.email,
       displayName,
       authProvider,
-      solvedCount: boundedSolved,
-      mistakesCount: boundedMistakes,
-      bookmarkedCount: boundedBookmarked,
+      solvedCount: initialStats.boundedSolved,
+      mistakesCount: initialStats.boundedMistakes,
+      bookmarkedCount: initialStats.boundedBookmarked,
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
     });
   }
 
-  if (
-    !user.emailVerified ||
-    !auth.currentUser ||
-    auth.currentUser.uid !== user.uid
-  ) {
-    return;
+  if (!user.emailVerified) {
+    return {
+      syncedToServer: false,
+      reason: 'unverified',
+      mergedQuestions: progressMap,
+      mergedTickets: ticketRecords,
+    };
+  }
+
+  if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+    return {
+      syncedToServer: false,
+      reason: 'no-auth',
+      mergedQuestions: progressMap,
+      mergedTickets: ticketRecords,
+    };
   }
 
   const docPath = `userProgress/${user.uid}`;
   const docRef = doc(db, 'userProgress', user.uid);
 
-  const passedTicketsCount = Math.min(
-    25,
-    Object.values(sanitizedTickets).filter((t) => t.passed).length
-  );
-
-  let exists = false;
+  let snap;
   try {
-    const snap = await getDoc(docRef);
-    exists = snap.exists();
+    snap = options?.fetchFromServer
+      ? await getDocFromServer(docRef)
+      : await getDoc(docRef);
   } catch (error) {
-    if (isOfflineFirestoreError(error)) return;
+    if (isOfflineFirestoreError(error)) {
+      return {
+        syncedToServer: false,
+        reason: 'offline',
+        mergedQuestions: progressMap,
+        mergedTickets: ticketRecords,
+      };
+    }
     handleFirestoreError(error, OperationType.GET, docPath);
+    throw error;
   }
 
-  if (!exists) {
+  let finalQuestionsMap = progressMap;
+  let finalTicketsMap = ticketRecords;
+
+  if (!snap.exists()) {
     try {
       await setDoc(docRef, {
         userId: user.uid,
         displayName,
-        questionsProgress: sanitizedQuestions,
-        ticketsProgress: sanitizedTickets,
-        solvedCount: boundedSolved,
-        mistakesCount: boundedMistakes,
-        passedTicketsCount,
+        questionsProgress: initialSanitizedQ,
+        ticketsProgress: initialSanitizedT,
+        solvedCount: initialStats.boundedSolved,
+        mistakesCount: initialStats.boundedMistakes,
+        passedTicketsCount: initialStats.passedTicketsCount,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
-      if (isOfflineFirestoreError(error)) return;
+      if (isOfflineFirestoreError(error)) {
+        return {
+          syncedToServer: false,
+          reason: 'offline',
+          mergedQuestions: progressMap,
+          mergedTickets: ticketRecords,
+        };
+      }
       handleFirestoreError(error, OperationType.CREATE, docPath);
     }
   } else {
-    try {
-      await updateDoc(docRef, {
-        displayName,
-        questionsProgress: sanitizedQuestions,
-        ticketsProgress: sanitizedTickets,
-        solvedCount: boundedSolved,
-        mistakesCount: boundedMistakes,
-        passedTicketsCount,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      if (isOfflineFirestoreError(error)) return;
-      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    const cloudData = snap.data() || {};
+    const cloudQuestions = (cloudData.questionsProgress || {}) as Record<
+      string,
+      UserQuestionProgress
+    >;
+    const cloudTickets = (cloudData.ticketsProgress || {}) as Record<
+      string,
+      TicketAttemptRecord
+    >;
+
+    if (!options?.forceReplace) {
+      finalQuestionsMap = mergeQuestionProgressMaps(progressMap, cloudQuestions);
+      finalTicketsMap = mergeTicketRecordsMaps(ticketRecords, cloudTickets);
     }
+
+    const sanitizedMergedQ = sanitizeQuestionsProgressMap(finalQuestionsMap);
+    const sanitizedMergedT = sanitizeTicketsProgressMap(finalTicketsMap);
+    const sanitizedCloudQ = sanitizeQuestionsProgressMap(cloudQuestions);
+    const sanitizedCloudT = sanitizeTicketsProgressMap(cloudTickets);
+    const mergedStats = computeStats(sanitizedMergedQ, sanitizedMergedT);
+
+    const needsCloudUpdate =
+      options?.forceReplace ||
+      !areSerializedMapsEqual(sanitizedMergedQ, sanitizedCloudQ) ||
+      !areSerializedMapsEqual(sanitizedMergedT, sanitizedCloudT) ||
+      cloudData.displayName !== displayName;
+
+    if (needsCloudUpdate) {
+      try {
+        await updateDoc(docRef, {
+          displayName,
+          questionsProgress: sanitizedMergedQ,
+          ticketsProgress: sanitizedMergedT,
+          solvedCount: mergedStats.boundedSolved,
+          mistakesCount: mergedStats.boundedMistakes,
+          passedTicketsCount: mergedStats.passedTicketsCount,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        if (isOfflineFirestoreError(error)) {
+          return {
+            syncedToServer: false,
+            reason: 'offline',
+            mergedQuestions: finalQuestionsMap,
+            mergedTickets: finalTicketsMap,
+          };
+        }
+        handleFirestoreError(error, OperationType.UPDATE, docPath);
+      }
+    }
+  }
+
+  const finalSanitizedQ = sanitizeQuestionsProgressMap(finalQuestionsMap);
+  const finalSanitizedT = sanitizeTicketsProgressMap(finalTicketsMap);
+  const finalStats = computeStats(finalSanitizedQ, finalSanitizedT);
+
+  if (user.email) {
+    upsertLocalAccountMirror({
+      userId: user.uid,
+      email: user.email,
+      displayName,
+      authProvider,
+      solvedCount: finalStats.boundedSolved,
+      mistakesCount: finalStats.boundedMistakes,
+      bookmarkedCount: finalStats.boundedBookmarked,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    });
   }
 
   // Also sync isolated UserAccount directory record so the user & admin can view/export account info
@@ -538,10 +683,18 @@ export async function saveUserProgressToCloud(
 
     let accountExists = false;
     try {
-      const accSnap = await getDoc(accountRef);
+      const accSnap = options?.fetchFromServer
+        ? await getDocFromServer(accountRef)
+        : await getDoc(accountRef);
       accountExists = accSnap.exists();
     } catch (error) {
-      if (isOfflineFirestoreError(error)) return;
+      if (isOfflineFirestoreError(error)) {
+        return {
+          syncedToServer: true,
+          mergedQuestions: finalQuestionsMap,
+          mergedTickets: finalTicketsMap,
+        };
+      }
       handleFirestoreError(error, OperationType.GET, accountPath);
     }
 
@@ -552,32 +705,50 @@ export async function saveUserProgressToCloud(
           email: user.email,
           displayName,
           authProvider,
-          solvedCount: boundedSolved,
-          mistakesCount: boundedMistakes,
-          bookmarkedCount: boundedBookmarked,
+          solvedCount: finalStats.boundedSolved,
+          mistakesCount: finalStats.boundedMistakes,
+          bookmarkedCount: finalStats.boundedBookmarked,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
-        if (isOfflineFirestoreError(error)) return;
-        handleFirestoreError(error, OperationType.CREATE, accountPath);
+        if (!isOfflineFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.CREATE, accountPath);
+        }
       }
     } else {
       try {
         await updateDoc(accountRef, {
           displayName,
           authProvider,
-          solvedCount: boundedSolved,
-          mistakesCount: boundedMistakes,
-          bookmarkedCount: boundedBookmarked,
+          solvedCount: finalStats.boundedSolved,
+          mistakesCount: finalStats.boundedMistakes,
+          bookmarkedCount: finalStats.boundedBookmarked,
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
-        if (isOfflineFirestoreError(error)) return;
-        handleFirestoreError(error, OperationType.UPDATE, accountPath);
+        if (!isOfflineFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.UPDATE, accountPath);
+        }
       }
     }
   }
+
+  return {
+    syncedToServer: true,
+    mergedQuestions: finalQuestionsMap,
+    mergedTickets: finalTicketsMap,
+  };
+}
+
+export async function syncUserProgressWithCloud(
+  user: User,
+  progressMap: Record<string, UserQuestionProgress>,
+  ticketRecords: Record<number, TicketAttemptRecord>
+): Promise<SyncProgressResult> {
+  return saveUserProgressToCloud(user, progressMap, ticketRecords, {
+    fetchFromServer: true,
+  });
 }
 
 function extractTimestampMs(val: unknown): number | null {

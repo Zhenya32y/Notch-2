@@ -38,9 +38,11 @@ interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: User | null;
+  isCloudSessionActive: boolean;
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   lastSyncedAt: number | null;
-  onForceSync: () => Promise<void>;
+  onForceSync: () => Promise<{ ok: boolean; reason?: string }>;
+  onReconnectSession: () => void;
   onUserUpdated: () => void;
   onOpenAdminUsers?: () => void;
 }
@@ -49,9 +51,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
   currentUser,
+  isCloudSessionActive,
   syncStatus,
   lastSyncedAt,
   onForceSync,
+  onReconnectSession,
   onUserUpdated,
   onOpenAdminUsers,
 }) => {
@@ -307,6 +311,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleManualSync = async () => {
+    setErrorMessage(null);
+    setInfoMessage(null);
+    const res = await onForceSync();
+    if (res.ok) {
+      setInfoMessage('Прогресс успешно синхронизирован с облаком.');
+    } else if (res.reason === 'no-auth') {
+      setErrorMessage(
+        'Сессия облачной авторизации на этом устройстве устарела. Нажмите «Переподключить аккаунт», чтобы войти заново и объединить прогресс.'
+      );
+    } else if (res.reason === 'offline') {
+      setErrorMessage(
+        'Нет связи с сервером облака. Проверьте интернет или VPN и попробуйте снова.'
+      );
+    } else {
+      setErrorMessage('Не удалось выполнить синхронизацию. Попробуйте ещё раз.');
+    }
+  };
+
   const handleRefreshVerification = async () => {
     if (!auth.currentUser) return;
     setLoading(true);
@@ -318,8 +341,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       savePersistedAuthUser(auth.currentUser);
       onUserUpdated();
       if (auth.currentUser.emailVerified) {
-        await onForceSync();
-        setInfoMessage('Почта подтверждена! Ваш прогресс синхронизирован с облаком.');
+        const res = await onForceSync();
+        if (res.ok) {
+          setInfoMessage('Почта подтверждена! Ваш прогресс синхронизирован с облаком.');
+        }
       } else {
         setErrorMessage(
           'Почта ещё не подтверждена. Перейдите по ссылке из письма и нажмите эту кнопку снова.'
@@ -454,23 +479,75 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 rounded-xl p-4 space-y-2">
-                <div className="flex items-center justify-between text-xs sm:text-sm">
-                  <span className="font-semibold text-emerald-900 dark:text-emerald-200">
-                    Облачная синхронизация активна
+            ) : !isCloudSessionActive ? (
+              <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl p-4 space-y-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold inline-flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    Облачная сессия приостановлена
                   </span>
-                  <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
+                  <span className="font-mono text-xs text-amber-700 dark:text-amber-300">
+                    Требуется вход
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200/90">
+                  В этом браузере (например, во встроенном браузере Telegram или Safari)
+                  сбросился токен авторизации, поэтому прогресс сохраняется только локально
+                  и не обменивается данными с другими устройствами.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setInfoMessage(
+                      'Локальный прогресс на этом устройстве сохранён. Войдите заново, чтобы объединить его с облаком.'
+                    );
+                    onReconnectSession();
+                  }}
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors cursor-pointer"
+                >
+                  Войти заново для синхронизации
+                </button>
+              </div>
+            ) : (
+              <div
+                className={`rounded-xl p-4 space-y-2 border ${
+                  syncStatus === 'error'
+                    ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80'
+                    : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs sm:text-sm">
+                  <span
+                    className={`font-semibold ${
+                      syncStatus === 'error'
+                        ? 'text-rose-900 dark:text-rose-200'
+                        : 'text-emerald-900 dark:text-emerald-200'
+                    }`}
+                  >
+                    {syncStatus === 'error'
+                      ? 'Синхронизация не выполнена'
+                      : 'Облачная синхронизация активна'}
+                  </span>
+                  <span
+                    className={`font-mono text-xs ${
+                      syncStatus === 'error'
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
                     {syncStatus === 'syncing'
-                      ? 'Сохранение...'
+                      ? 'Синхронизация...'
                       : syncStatus === 'synced'
                       ? 'Синхронизировано ✓'
-                      : 'Готово'}
+                      : syncStatus === 'error'
+                      ? 'Ошибка связи'
+                      : 'Ожидание сети'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                   Все ваши решённые билеты, изученные разделы, избранные вопросы и
-                  ошибки автоматически сохраняются в облаке и доступны при входе с
+                  ошибки автоматически объединяются в облаке и доступны при входе с
                   телефона, планшета или компьютера.
                 </p>
                 {lastSyncedAt && (
@@ -517,11 +594,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             )}
 
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-              {currentUser.emailVerified && (
+              {currentUser.emailVerified && isCloudSessionActive && (
                 <button
                   type="button"
                   disabled={loading || syncStatus === 'syncing'}
-                  onClick={onForceSync}
+                  onClick={handleManualSync}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
                 >
                   <RefreshCw

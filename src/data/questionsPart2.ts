@@ -1144,19 +1144,16 @@ export const QUESTIONS_PART_2: QuestionItem[] = [
     options: [
       { id: 'а', text: '∫(от 0 до T) P dt', formula: true },
       { id: 'б', text: '(1 / T) · ∫(от 0 до T) P dt', formula: true },
-      { id: 'в', text: '√( (1 / T) · ∫(от 0 до T) P dt )', formula: true },
+      { id: 'в', text: '√( (1 / T) · ∫(от 0 до T) P² dt )', formula: true },
       { id: 'г', text: '∫(от 0 до T) P² dt', formula: true },
       { id: 'д', text: '(Pнм + Pнб) / 2', formula: true },
       { id: 'е', text: '√(Pнм · Pнб)', formula: true },
       { id: 'ж', text: '√(Pнм² · Pнб²)', formula: true },
     ],
     correctAnswers: ['в'],
-    sourceType: 'ambiguous',
-    sourceRef: 'Учебник Шведова, т. 2, с. 24 (ф-ла 1.8; опечатка в тесте)',
-    hasWarning: true,
-    unreliableBadge: 'Недостоверный ответ',
-    unreliableNote: 'В варианте ответа [в] под знаком корня пропущен квадрат у P: по формуле (1.8) учебника Шведова (т. 2, с. 24) должно быть √((1/T)·∫P² dt). Выбирается вариант [в] с корнем.',
-    explanation: 'По формуле (1.8) учебника Шведова (т. 2, с. 24) среднеквадратическая мощность равна √((1/T)·∫P² dt). В варианте теста под корнем пропущен квадрат у P, поэтому правильным засчитывается вариант [в] с корнем.',
+    sourceType: 'lecture',
+    sourceRef: 'Учебник Шведова, т. 2, с. 24 (ф-ла 1.8)',
+    explanation: 'По формуле (1.8) учебника Шведова (т. 2, с. 24) среднеквадратическая мощность определяется как Pск = √((1/T)·∫(от 0 до T) P² dt).',
   },
   {
     id: '14.17',
@@ -1590,10 +1587,10 @@ export const QUESTIONS_PART_2: QuestionItem[] = [
       { id: 'д', text: 'долгота местности' },
       { id: 'е', text: 'характер осадков' },
     ],
-    correctAnswers: ['б', 'д', 'е'],
+    correctAnswers: ['б', 'е'],
     sourceType: 'lecture',
     sourceRef: 'Учебник Шведова, т. 2, с. 27 (рис. 1.13), с. 31',
-    explanation: 'По учебнику Шведова (т. 2, с. 31) ветер и осадки «самостоятельно не оказывают существенного влияния», а долготы местности нет среди влияющих факторов на рис. 1.13 (с. 27).',
+    explanation: 'По учебнику Шведова (т. 2, с. 31) скорость ветра и характер осадков «самостоятельно не оказывают существенного влияния» на конфигурацию графиков нагрузки.',
   },
 
   // РАЗДЕЛ 16: Коэффициенты мощности для различных потребителей (12 вопросов)
@@ -1817,7 +1814,7 @@ export const QUESTIONS_PART_2: QuestionItem[] = [
     numberInSection: 1,
     text: 'Линия 1 на представленной на рис. 17.1 диаграмме является ограничением',
     type: 'single',
-    figure: '/assets/figures/fig_17_1.png',
+    figure: '/assets/aistudio/Gemini_Generated_Image_6mrvy6mrvy6mrvy6_b67044c4.jpg',
     figureCaption: 'Рис. 17.1. P-Q-диаграмма генератора',
     options: [
       { id: 'а', text: 'по нагреву обмотки статора' },
@@ -1839,7 +1836,7 @@ export const QUESTIONS_PART_2: QuestionItem[] = [
     numberInSection: 2,
     text: 'Линия 2 на представленной на рис. 17.1 диаграмме является ограничением',
     type: 'single',
-    figure: '/assets/figures/fig_17_1.png',
+    figure: '/assets/aistudio/Gemini_Generated_Image_6mrvy6mrvy6mrvy6_b67044c4.jpg',
     figureCaption: 'Рис. 17.1. P-Q-диаграмма генератора',
     options: [
       { id: 'а', text: 'по нагреву обмотки статора' },
@@ -1861,7 +1858,7 @@ export const QUESTIONS_PART_2: QuestionItem[] = [
     numberInSection: 3,
     text: 'Линия 3 на представленной на рис. 17.1 диаграмме является ограничением',
     type: 'single',
-    figure: '/assets/figures/fig_17_1.png',
+    figure: '/assets/aistudio/Gemini_Generated_Image_6mrvy6mrvy6mrvy6_b67044c4.jpg',
     figureCaption: 'Рис. 17.1. P-Q-диаграмма генератора',
     options: [
       { id: 'а', text: 'по нагреву обмотки статора' },
@@ -1883,7 +1880,7 @@ export const QUESTIONS_PART_2: QuestionItem[] = [
     numberInSection: 4,
     text: 'Линия 4 на представленной на рис. 17.1 диаграмме является ограничением',
     type: 'single',
-    figure: '/assets/figures/fig_17_1.png',
+    figure: '/assets/aistudio/Gemini_Generated_Image_6mrvy6mrvy6mrvy6_b67044c4.jpg',
     figureCaption: 'Рис. 17.1. P-Q-диаграмма генератора',
     options: [
       { id: 'а', text: 'по нагреву обмотки статора' },
@@ -1905,7 +1902,7 @@ export const QUESTIONS_PART_2: QuestionItem[] = [
     numberInSection: 5,
     text: 'Линия 5 на представленной на рис. 17.1 диаграмме является ограничением',
     type: 'single',
-    figure: '/assets/figures/fig_17_1.png',
+    figure: '/assets/aistudio/Gemini_Generated_Image_6mrvy6mrvy6mrvy6_b67044c4.jpg',
     figureCaption: 'Рис. 17.1. P-Q-диаграмма генератора',
     options: [
       { id: 'а', text: 'по нагреву обмотки статора' },

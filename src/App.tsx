@@ -54,6 +54,7 @@ import {
   doc,
   onSnapshot,
   saveUserProgressToCloud,
+  syncUserProgressWithCloud,
   mergeQuestionProgressMaps,
   mergeTicketRecordsMaps,
   handleFirestoreError,
@@ -63,6 +64,7 @@ import {
   savePersistedAuthUser,
   loadPersistedAuthUser,
   loadPersistedEmailCredentials,
+  clearPersistedAuthSession,
   signInWithEmailAndPassword,
   User,
 } from './lib/firebase';
@@ -161,6 +163,10 @@ export default function App() {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const isApplyingRemoteRef = React.useRef<boolean>(false);
   const initialCloudMergeDoneRef = React.useRef<string | null>(null);
+  const progressMapRef = React.useRef(progressMap);
+  const ticketRecordsRef = React.useRef(ticketRecords);
+  progressMapRef.current = progressMap;
+  ticketRecordsRef.current = ticketRecords;
   const previousUidRef = React.useRef<string | null>(
     loadPersistedAuthUser()?.uid || null
   );
@@ -246,40 +252,59 @@ export default function App() {
     return () => unsub();
   }, [clearLocalSessionStateOnSignOut]);
 
-  // Real-time Firestore listener when user is authenticated
+  // Real-time Firestore listener & initial server pull-merge when user is authenticated
   useEffect(() => {
     if (!authReady || !currentUser) return;
 
-    // Immediately record account in local mirror and attempt cloud sync
-    saveUserProgressToCloud(currentUser, progressMap, ticketRecords).catch(
-      () => {}
-    );
-
     if (firebaseLiveUid !== currentUser.uid) {
+      // Session loaded only from localStorage without live Firebase token: do NOT claim cloud sync is done
+      setSyncStatus('idle');
       return;
     }
 
+    let cancelled = false;
     const docPath = `userProgress/${currentUser.uid}`;
     const docRef = doc(db, 'userProgress', currentUser.uid);
 
+    // Step 1: Pull fresh cloud state from server and merge before any auto-push can run
+    if (
+      currentUser.emailVerified &&
+      initialCloudMergeDoneRef.current !== currentUser.uid
+    ) {
+      setSyncStatus('syncing');
+      syncUserProgressWithCloud(
+        currentUser,
+        progressMapRef.current,
+        ticketRecordsRef.current
+      )
+        .then((res) => {
+          if (cancelled) return;
+          if (res.syncedToServer) {
+            initialCloudMergeDoneRef.current = currentUser.uid;
+            isApplyingRemoteRef.current = true;
+            setProgressMap(res.mergedQuestions);
+            setTicketRecords(res.mergedTickets);
+            setSyncStatus('synced');
+            setLastSyncedAt(Date.now());
+            window.setTimeout(() => {
+              isApplyingRemoteRef.current = false;
+            }, 150);
+          } else {
+            setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setSyncStatus('error');
+        });
+    }
+
+    // Step 2: Subscribe for real-time updates from other devices
     const unsub = onSnapshot(
       docRef,
+      { includeMetadataChanges: true },
       (snapshot) => {
+        if (cancelled) return;
         if (!snapshot.exists()) {
-          // Document doesn't exist in cloud yet -> push local progress if email is verified
-          if (
-            currentUser.emailVerified &&
-            initialCloudMergeDoneRef.current !== currentUser.uid
-          ) {
-            initialCloudMergeDoneRef.current = currentUser.uid;
-            setSyncStatus('syncing');
-            saveUserProgressToCloud(currentUser, progressMap, ticketRecords)
-              .then(() => {
-                setSyncStatus('synced');
-                setLastSyncedAt(Date.now());
-              })
-              .catch(() => setSyncStatus('error'));
-          }
           return;
         }
 
@@ -300,20 +325,12 @@ export default function App() {
         setTicketRecords((prevLocalTickets) =>
           mergeTicketRecordsMaps(prevLocalTickets, cloudTickets)
         );
-        setSyncStatus('synced');
-        setLastSyncedAt(Date.now());
 
-        // If first time merging on this device, also push any local-only items back to cloud
-        if (
-          currentUser.emailVerified &&
-          initialCloudMergeDoneRef.current !== currentUser.uid
-        ) {
+        // Only mark synced & initial merge complete once confirmed by server (not stale cache)
+        if (!snapshot.metadata.fromCache) {
           initialCloudMergeDoneRef.current = currentUser.uid;
-          const mergedQs = mergeQuestionProgressMaps(progressMap, cloudQuestions);
-          const mergedTs = mergeTicketRecordsMaps(ticketRecords, cloudTickets);
-          saveUserProgressToCloud(currentUser, mergedQs, mergedTs).catch(
-            () => {}
-          );
+          setSyncStatus('synced');
+          setLastSyncedAt(Date.now());
         }
 
         window.setTimeout(() => {
@@ -321,6 +338,7 @@ export default function App() {
         }, 150);
       },
       (error) => {
+        if (cancelled) return;
         if (isOfflineFirestoreError(error)) {
           setSyncStatus('idle');
           return;
@@ -330,7 +348,10 @@ export default function App() {
       }
     );
 
-    return () => unsub();
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [authReady, currentUser, firebaseLiveUid]);
 
   // Global keyboard shortcut Ctrl+K / Cmd+K to open fast search modal
@@ -420,6 +441,8 @@ export default function App() {
       !authReady ||
       !currentUser ||
       !currentUser.emailVerified ||
+      firebaseLiveUid !== currentUser.uid ||
+      initialCloudMergeDoneRef.current !== currentUser.uid ||
       isApplyingRemoteRef.current
     ) {
       return;
@@ -428,9 +451,13 @@ export default function App() {
     const timer = window.setTimeout(() => {
       setSyncStatus('syncing');
       saveUserProgressToCloud(currentUser, progressMap, ticketRecords)
-        .then(() => {
-          setSyncStatus('synced');
-          setLastSyncedAt(Date.now());
+        .then((res) => {
+          if (res.syncedToServer) {
+            setSyncStatus('synced');
+            setLastSyncedAt(Date.now());
+          } else {
+            setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
+          }
         })
         .catch(() => {
           setSyncStatus('error');
@@ -438,18 +465,46 @@ export default function App() {
     }, 600);
 
     return () => window.clearTimeout(timer);
-  }, [progressMap, ticketRecords, authReady, currentUser]);
+  }, [progressMap, ticketRecords, authReady, currentUser, firebaseLiveUid]);
 
-  const handleForceCloudSync = async () => {
-    if (!currentUser) return;
+  const handleForceCloudSync = async (): Promise<{
+    ok: boolean;
+    reason?: string;
+  }> => {
+    if (!currentUser) return { ok: false, reason: 'no-auth' };
     setSyncStatus('syncing');
     try {
-      await saveUserProgressToCloud(currentUser, progressMap, ticketRecords);
-      setSyncStatus('synced');
-      setLastSyncedAt(Date.now());
+      const res = await syncUserProgressWithCloud(
+        currentUser,
+        progressMapRef.current,
+        ticketRecordsRef.current
+      );
+      if (res.syncedToServer) {
+        initialCloudMergeDoneRef.current = currentUser.uid;
+        isApplyingRemoteRef.current = true;
+        setProgressMap(res.mergedQuestions);
+        setTicketRecords(res.mergedTickets);
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+        window.setTimeout(() => {
+          isApplyingRemoteRef.current = false;
+        }, 150);
+        return { ok: true };
+      }
+      setSyncStatus('error');
+      return { ok: false, reason: res.reason };
     } catch {
       setSyncStatus('error');
+      return { ok: false, reason: 'error' };
     }
+  };
+
+  const handleReconnectSession = () => {
+    clearPersistedAuthSession();
+    setFirebaseLiveUid(null);
+    initialCloudMergeDoneRef.current = null;
+    setSyncStatus('idle');
+    setCurrentUser(null);
   };
 
   // Record an answer for a question
@@ -504,6 +559,7 @@ export default function App() {
         [questionId]: {
           ...existing,
           bookmarked: !existing.bookmarked,
+          bookmarkUpdatedAt: Date.now(),
         },
       };
     });
@@ -768,6 +824,7 @@ export default function App() {
 
   // Reset all progress
   const handleResetAllProgress = () => {
+    isApplyingRemoteRef.current = true;
     setProgressMap({});
     setTicketRecords({});
     setSectionSessionsMap({});
@@ -779,6 +836,23 @@ export default function App() {
     } catch {
       // ignore
     }
+    if (
+      currentUser &&
+      currentUser.emailVerified &&
+      firebaseLiveUid === currentUser.uid
+    ) {
+      saveUserProgressToCloud(currentUser, {}, {}, { forceReplace: true })
+        .then((res) => {
+          if (res.syncedToServer) {
+            setSyncStatus('synced');
+            setLastSyncedAt(Date.now());
+          }
+        })
+        .catch(() => {});
+    }
+    window.setTimeout(() => {
+      isApplyingRemoteRef.current = false;
+    }, 150);
   };
 
   return (
@@ -2209,7 +2283,9 @@ export default function App() {
               {activeTab === 'admin_users' && isUserAdmin(currentUser) && (
                 <AdminUsersView
                   totalQuestionsCount={ALL_QUESTIONS.length}
-                  onEnsureSync={handleForceCloudSync}
+                  onEnsureSync={async () => {
+                    await handleForceCloudSync();
+                  }}
                 />
               )}
             </>
@@ -2338,9 +2414,13 @@ export default function App() {
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         currentUser={currentUser}
+        isCloudSessionActive={Boolean(
+          currentUser && firebaseLiveUid === currentUser.uid
+        )}
         syncStatus={syncStatus}
         lastSyncedAt={lastSyncedAt}
         onForceSync={handleForceCloudSync}
+        onReconnectSession={handleReconnectSession}
         onOpenAdminUsers={() => {
           setActiveSession(null);
           setActiveTab('admin_users');
@@ -2358,7 +2438,7 @@ export default function App() {
           } else if (auth.currentUser) {
             savePersistedAuthUser(auth.currentUser);
             setFirebaseLiveUid(auth.currentUser.uid);
-            setCurrentUser({ ...auth.currentUser });
+            setCurrentUser(auth.currentUser);
           } else if (persisted) {
             setCurrentUser(persisted);
           }

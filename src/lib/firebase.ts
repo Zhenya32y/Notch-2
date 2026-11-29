@@ -282,6 +282,35 @@ export function isOfflineFirestoreError(error: unknown): boolean {
   );
 }
 
+export function isQuotaExceededError(error: unknown): boolean {
+  if (!error) return false;
+  if (typeof error === 'object' && error !== null) {
+    const errObj = error as Record<string, unknown>;
+    const code = String(errObj.code || '').toLowerCase();
+    if (code === 'resource-exhausted' || code.includes('resource-exhausted')) {
+      return true;
+    }
+  }
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('free daily write units') ||
+    msg.includes('free daily read units')
+  );
+}
+
+let quotaCooldownUntilMs = 0;
+
+export function markQuotaExceeded(): void {
+  quotaCooldownUntilMs = Date.now() + 15 * 60 * 1000;
+}
+
+export function isQuotaCooldownActive(): boolean {
+  return Date.now() < quotaCooldownUntilMs;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -289,6 +318,12 @@ export function handleFirestoreError(
 ): never {
   if (isOfflineFirestoreError(error)) {
     console.warn(`[Firestore] Operating in offline/cached fallback for ${operationType} on ${path || 'unknown'}`);
+    return undefined as never;
+  }
+
+  if (isQuotaExceededError(error)) {
+    markQuotaExceeded();
+    console.warn(`[Firestore] Daily quota exceeded for ${operationType} on ${path || 'unknown'}; pausing cloud writes.`);
     return undefined as never;
   }
 
@@ -460,9 +495,27 @@ export function mergeTicketRecordsMaps(
   return merged;
 }
 
-function areSerializedMapsEqual(a: unknown, b: unknown): boolean {
+function canonicalStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return '[' + value.map(canonicalStringify).join(',') + ']';
+  }
+  const keys = Object.keys(value as Record<string, unknown>).sort();
+  return (
+    '{' +
+    keys
+      .filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonicalStringify((value as Record<string, unknown>)[k])}`)
+      .join(',') +
+    '}'
+  );
+}
+
+export function areSerializedMapsEqual(a: unknown, b: unknown): boolean {
   try {
-    return JSON.stringify(a) === JSON.stringify(b);
+    return canonicalStringify(a) === canonicalStringify(b);
   } catch {
     return false;
   }
@@ -470,16 +523,18 @@ function areSerializedMapsEqual(a: unknown, b: unknown): boolean {
 
 export interface SyncProgressResult {
   syncedToServer: boolean;
-  reason?: 'invalid-user' | 'unverified' | 'no-auth' | 'offline';
+  reason?: 'invalid-user' | 'unverified' | 'no-auth' | 'offline' | 'quota-exceeded';
   mergedQuestions: Record<string, UserQuestionProgress>;
   mergedTickets: Record<number, TicketAttemptRecord>;
 }
+
+const lastSyncedAccountSigByUid = new Map<string, string>();
 
 export async function saveUserProgressToCloud(
   user: User,
   progressMap: Record<string, UserQuestionProgress>,
   ticketRecords: Record<number, TicketAttemptRecord>,
-  options?: { forceReplace?: boolean; fetchFromServer?: boolean }
+  options?: { forceReplace?: boolean; fetchFromServer?: boolean; bypassCooldown?: boolean }
 ): Promise<SyncProgressResult> {
   if (
     !user ||
@@ -557,6 +612,15 @@ export async function saveUserProgressToCloud(
     };
   }
 
+  if (!options?.bypassCooldown && isQuotaCooldownActive()) {
+    return {
+      syncedToServer: false,
+      reason: 'quota-exceeded',
+      mergedQuestions: progressMap,
+      mergedTickets: ticketRecords,
+    };
+  }
+
   const docPath = `userProgress/${user.uid}`;
   const docRef = doc(db, 'userProgress', user.uid);
 
@@ -566,6 +630,15 @@ export async function saveUserProgressToCloud(
       ? await getDocFromServer(docRef)
       : await getDoc(docRef);
   } catch (error) {
+    if (isQuotaExceededError(error)) {
+      markQuotaExceeded();
+      return {
+        syncedToServer: false,
+        reason: 'quota-exceeded',
+        mergedQuestions: progressMap,
+        mergedTickets: ticketRecords,
+      };
+    }
     if (isOfflineFirestoreError(error)) {
       return {
         syncedToServer: false,
@@ -580,6 +653,7 @@ export async function saveUserProgressToCloud(
 
   let finalQuestionsMap = progressMap;
   let finalTicketsMap = ticketRecords;
+  let wroteProgressDoc = false;
 
   if (!snap.exists()) {
     try {
@@ -594,7 +668,17 @@ export async function saveUserProgressToCloud(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      wroteProgressDoc = true;
     } catch (error) {
+      if (isQuotaExceededError(error)) {
+        markQuotaExceeded();
+        return {
+          syncedToServer: false,
+          reason: 'quota-exceeded',
+          mergedQuestions: progressMap,
+          mergedTickets: ticketRecords,
+        };
+      }
       if (isOfflineFirestoreError(error)) {
         return {
           syncedToServer: false,
@@ -644,7 +728,17 @@ export async function saveUserProgressToCloud(
           passedTicketsCount: mergedStats.passedTicketsCount,
           updatedAt: serverTimestamp(),
         });
+        wroteProgressDoc = true;
       } catch (error) {
+        if (isQuotaExceededError(error)) {
+          markQuotaExceeded();
+          return {
+            syncedToServer: false,
+            reason: 'quota-exceeded',
+            mergedQuestions: finalQuestionsMap,
+            mergedTickets: finalTicketsMap,
+          };
+        }
         if (isOfflineFirestoreError(error)) {
           return {
             syncedToServer: false,
@@ -676,30 +770,27 @@ export async function saveUserProgressToCloud(
     });
   }
 
-  // Also sync isolated UserAccount directory record so the user & admin can view/export account info
-  if (user.email && user.email.length >= 3 && user.email.length <= 254) {
+  // Only sync UserAccount directory record when account summary stats/metadata actually changed
+  const accountSig = `${displayName}|${authProvider}|${finalStats.boundedSolved}|${finalStats.boundedMistakes}|${finalStats.boundedBookmarked}`;
+  const prevAccountSig = lastSyncedAccountSigByUid.get(user.uid);
+  const shouldSyncAccountDoc =
+    (wroteProgressDoc && prevAccountSig !== accountSig) || !prevAccountSig;
+
+  if (
+    shouldSyncAccountDoc &&
+    user.email &&
+    user.email.length >= 3 &&
+    user.email.length <= 254
+  ) {
     const accountPath = `userAccounts/${user.uid}`;
     const accountRef = doc(db, 'userAccounts', user.uid);
 
-    let accountExists = false;
     try {
       const accSnap = options?.fetchFromServer
         ? await getDocFromServer(accountRef)
         : await getDoc(accountRef);
-      accountExists = accSnap.exists();
-    } catch (error) {
-      if (isOfflineFirestoreError(error)) {
-        return {
-          syncedToServer: true,
-          mergedQuestions: finalQuestionsMap,
-          mergedTickets: finalTicketsMap,
-        };
-      }
-      handleFirestoreError(error, OperationType.GET, accountPath);
-    }
 
-    if (!accountExists) {
-      try {
+      if (!accSnap.exists()) {
         await setDoc(accountRef, {
           userId: user.uid,
           email: user.email,
@@ -711,25 +802,38 @@ export async function saveUserProgressToCloud(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } catch (error) {
-        if (!isOfflineFirestoreError(error)) {
-          handleFirestoreError(error, OperationType.CREATE, accountPath);
+      } else {
+        const accData = accSnap.data() || {};
+        const accMatches =
+          accData.displayName === displayName &&
+          accData.authProvider === authProvider &&
+          Number(accData.solvedCount) === finalStats.boundedSolved &&
+          Number(accData.mistakesCount) === finalStats.boundedMistakes &&
+          Number(accData.bookmarkedCount) === finalStats.boundedBookmarked;
+        if (!accMatches) {
+          await updateDoc(accountRef, {
+            displayName,
+            authProvider,
+            solvedCount: finalStats.boundedSolved,
+            mistakesCount: finalStats.boundedMistakes,
+            bookmarkedCount: finalStats.boundedBookmarked,
+            updatedAt: serverTimestamp(),
+          });
         }
       }
-    } else {
-      try {
-        await updateDoc(accountRef, {
-          displayName,
-          authProvider,
-          solvedCount: finalStats.boundedSolved,
-          mistakesCount: finalStats.boundedMistakes,
-          bookmarkedCount: finalStats.boundedBookmarked,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (error) {
-        if (!isOfflineFirestoreError(error)) {
-          handleFirestoreError(error, OperationType.UPDATE, accountPath);
-        }
+      lastSyncedAccountSigByUid.set(user.uid, accountSig);
+    } catch (error) {
+      if (isQuotaExceededError(error)) {
+        markQuotaExceeded();
+        return {
+          syncedToServer: false,
+          reason: 'quota-exceeded',
+          mergedQuestions: finalQuestionsMap,
+          mergedTickets: finalTicketsMap,
+        };
+      }
+      if (!isOfflineFirestoreError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, accountPath);
       }
     }
   }
@@ -744,10 +848,12 @@ export async function saveUserProgressToCloud(
 export async function syncUserProgressWithCloud(
   user: User,
   progressMap: Record<string, UserQuestionProgress>,
-  ticketRecords: Record<number, TicketAttemptRecord>
+  ticketRecords: Record<number, TicketAttemptRecord>,
+  bypassCooldown = false
 ): Promise<SyncProgressResult> {
   return saveUserProgressToCloud(user, progressMap, ticketRecords, {
     fetchFromServer: true,
+    bypassCooldown,
   });
 }
 

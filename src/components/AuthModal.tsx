@@ -317,6 +317,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const res = await onForceSync();
     if (res.ok) {
       setInfoMessage('Прогресс успешно синхронизирован с облаком.');
+    } else if (res.reason === 'quota-exceeded') {
+      setErrorMessage(
+        'Исчерпан дневной лимит бесплатных операций записи в облачную базу Firestore. Лимит обновится завтра; весь ваш прогресс надёжно сохраняется локально на устройстве.'
+      );
     } else if (res.reason === 'no-auth') {
       setErrorMessage(
         'Сессия облачной авторизации на этом устройстве устарела. Нажмите «Переподключить аккаунт», чтобы войти заново и объединить прогресс.'

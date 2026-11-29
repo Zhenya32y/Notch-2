@@ -59,6 +59,8 @@ import {
   mergeTicketRecordsMaps,
   handleFirestoreError,
   isOfflineFirestoreError,
+  isQuotaExceededError,
+  areSerializedMapsEqual,
   OperationType,
   isUserAdmin,
   savePersistedAuthUser,
@@ -163,6 +165,8 @@ export default function App() {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const isApplyingRemoteRef = React.useRef<boolean>(false);
   const initialCloudMergeDoneRef = React.useRef<string | null>(null);
+  const localMutationVersionRef = React.useRef<number>(0);
+  const lastSyncedMutationVersionRef = React.useRef<number>(0);
   const progressMapRef = React.useRef(progressMap);
   const ticketRecordsRef = React.useRef(ticketRecords);
   progressMapRef.current = progressMap;
@@ -272,6 +276,7 @@ export default function App() {
       initialCloudMergeDoneRef.current !== currentUser.uid
     ) {
       setSyncStatus('syncing');
+      const syncStartMutationVer = localMutationVersionRef.current;
       syncUserProgressWithCloud(
         currentUser,
         progressMapRef.current,
@@ -281,16 +286,30 @@ export default function App() {
           if (cancelled) return;
           if (res.syncedToServer) {
             initialCloudMergeDoneRef.current = currentUser.uid;
+            lastSyncedMutationVersionRef.current = syncStartMutationVer;
             isApplyingRemoteRef.current = true;
-            setProgressMap(res.mergedQuestions);
-            setTicketRecords(res.mergedTickets);
+            setProgressMap((prev) =>
+              areSerializedMapsEqual(prev, res.mergedQuestions)
+                ? prev
+                : res.mergedQuestions
+            );
+            setTicketRecords((prev) =>
+              areSerializedMapsEqual(prev, res.mergedTickets)
+                ? prev
+                : res.mergedTickets
+            );
             setSyncStatus('synced');
             setLastSyncedAt(Date.now());
             window.setTimeout(() => {
               isApplyingRemoteRef.current = false;
             }, 150);
           } else {
-            setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
+            if (res.reason === 'quota-exceeded') {
+              initialCloudMergeDoneRef.current = currentUser.uid;
+              setSyncStatus('error');
+            } else {
+              setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
+            }
           }
         })
         .catch(() => {
@@ -301,7 +320,6 @@ export default function App() {
     // Step 2: Subscribe for real-time updates from other devices
     const unsub = onSnapshot(
       docRef,
-      { includeMetadataChanges: true },
       (snapshot) => {
         if (cancelled) return;
         if (!snapshot.exists()) {
@@ -319,12 +337,16 @@ export default function App() {
         >;
 
         isApplyingRemoteRef.current = true;
-        setProgressMap((prevLocal) =>
-          mergeQuestionProgressMaps(prevLocal, cloudQuestions)
-        );
-        setTicketRecords((prevLocalTickets) =>
-          mergeTicketRecordsMaps(prevLocalTickets, cloudTickets)
-        );
+        setProgressMap((prevLocal) => {
+          const merged = mergeQuestionProgressMaps(prevLocal, cloudQuestions);
+          return areSerializedMapsEqual(prevLocal, merged) ? prevLocal : merged;
+        });
+        setTicketRecords((prevLocalTickets) => {
+          const merged = mergeTicketRecordsMaps(prevLocalTickets, cloudTickets);
+          return areSerializedMapsEqual(prevLocalTickets, merged)
+            ? prevLocalTickets
+            : merged;
+        });
 
         // Only mark synced & initial merge complete once confirmed by server (not stale cache)
         if (!snapshot.metadata.fromCache) {
@@ -341,6 +363,10 @@ export default function App() {
         if (cancelled) return;
         if (isOfflineFirestoreError(error)) {
           setSyncStatus('idle');
+          return;
+        }
+        if (isQuotaExceededError(error)) {
+          setSyncStatus('error');
           return;
         }
         setSyncStatus('error');
@@ -435,7 +461,7 @@ export default function App() {
     []
   );
 
-  // Debounced automatic cloud save when local progressMap or ticketRecords change
+  // Debounced automatic cloud save ONLY when local user mutations occurred
   useEffect(() => {
     if (
       !authReady ||
@@ -443,16 +469,22 @@ export default function App() {
       !currentUser.emailVerified ||
       firebaseLiveUid !== currentUser.uid ||
       initialCloudMergeDoneRef.current !== currentUser.uid ||
-      isApplyingRemoteRef.current
+      isApplyingRemoteRef.current ||
+      localMutationVersionRef.current === lastSyncedMutationVersionRef.current
     ) {
       return;
     }
 
+    const targetMutationVer = localMutationVersionRef.current;
     const timer = window.setTimeout(() => {
       setSyncStatus('syncing');
       saveUserProgressToCloud(currentUser, progressMap, ticketRecords)
         .then((res) => {
           if (res.syncedToServer) {
+            lastSyncedMutationVersionRef.current = Math.max(
+              lastSyncedMutationVersionRef.current,
+              targetMutationVer
+            );
             setSyncStatus('synced');
             setLastSyncedAt(Date.now());
           } else {
@@ -462,7 +494,7 @@ export default function App() {
         .catch(() => {
           setSyncStatus('error');
         });
-    }, 600);
+    }, 2500);
 
     return () => window.clearTimeout(timer);
   }, [progressMap, ticketRecords, authReady, currentUser, firebaseLiveUid]);
@@ -473,17 +505,31 @@ export default function App() {
   }> => {
     if (!currentUser) return { ok: false, reason: 'no-auth' };
     setSyncStatus('syncing');
+    const targetMutationVer = localMutationVersionRef.current;
     try {
       const res = await syncUserProgressWithCloud(
         currentUser,
         progressMapRef.current,
-        ticketRecordsRef.current
+        ticketRecordsRef.current,
+        true
       );
       if (res.syncedToServer) {
         initialCloudMergeDoneRef.current = currentUser.uid;
+        lastSyncedMutationVersionRef.current = Math.max(
+          lastSyncedMutationVersionRef.current,
+          targetMutationVer
+        );
         isApplyingRemoteRef.current = true;
-        setProgressMap(res.mergedQuestions);
-        setTicketRecords(res.mergedTickets);
+        setProgressMap((prev) =>
+          areSerializedMapsEqual(prev, res.mergedQuestions)
+            ? prev
+            : res.mergedQuestions
+        );
+        setTicketRecords((prev) =>
+          areSerializedMapsEqual(prev, res.mergedTickets)
+            ? prev
+            : res.mergedTickets
+        );
         setSyncStatus('synced');
         setLastSyncedAt(Date.now());
         window.setTimeout(() => {
@@ -491,7 +537,7 @@ export default function App() {
         }, 150);
         return { ok: true };
       }
-      setSyncStatus('error');
+      setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
       return { ok: false, reason: res.reason };
     } catch {
       setSyncStatus('error');
@@ -509,6 +555,7 @@ export default function App() {
 
   // Record an answer for a question
   const handleRecordAnswer = (questionId: string, isCorrect: boolean) => {
+    localMutationVersionRef.current += 1;
     setProgressMap((prev) => {
       const existing = prev[questionId] || {
         questionId,
@@ -546,6 +593,7 @@ export default function App() {
 
   // Toggle bookmark
   const handleToggleBookmark = (questionId: string) => {
+    localMutationVersionRef.current += 1;
     setProgressMap((prev) => {
       const existing = prev[questionId] || {
         questionId,
@@ -574,6 +622,7 @@ export default function App() {
     mistakesCount: number;
     timeSpentSec: number;
   }) => {
+    localMutationVersionRef.current += 1;
     setTicketRecords((prev) => ({
       ...prev,
       [result.ticketId]: {

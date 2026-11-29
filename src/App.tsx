@@ -61,7 +61,6 @@ import {
   isOfflineFirestoreError,
   isQuotaExceededError,
   areSerializedMapsEqual,
-  decodeProgressTransferCode,
   OperationType,
   isUserAdmin,
   savePersistedAuthUser,
@@ -71,6 +70,9 @@ import {
   signInWithEmailAndPassword,
   User,
 } from './lib/firebase';
+import { decodeProgressQrPayload } from './lib/qrSync';
+
+const ALL_QUESTION_IDS = ALL_QUESTIONS.map((q) => q.id);
 
 type NavTab =
   | 'test'
@@ -165,6 +167,7 @@ export default function App() {
   >('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [syncErrorReason, setSyncErrorReason] = useState<string | null>(null);
+  const [qrImportNotice, setQrImportNotice] = useState<string | null>(null);
   const initialCloudMergeDoneRef = React.useRef<string | null>(null);
   const hasPendingCloudWriteRef = React.useRef<boolean>(false);
   const cloudSaveTimerRef = React.useRef<number | null>(null);
@@ -285,7 +288,9 @@ export default function App() {
       syncUserProgressWithCloud(
         currentUser,
         progressMapRef.current,
-        ticketRecordsRef.current
+        ticketRecordsRef.current,
+        false,
+        true
       )
         .then((res) => {
           if (cancelled) return;
@@ -301,7 +306,7 @@ export default function App() {
               : res.mergedTickets
           );
           if (res.syncedToServer) {
-            hasPendingCloudWriteRef.current = false;
+            hasPendingCloudWriteRef.current = Boolean(res.hasLocalUnsynced);
             setSyncErrorReason(null);
             setSyncStatus('synced');
             setLastSyncedAt(Date.now());
@@ -583,7 +588,7 @@ export default function App() {
   };
 
   const handleImportTransferCode = (rawCode: string): boolean => {
-    const decoded = decodeProgressTransferCode(rawCode);
+    const decoded = decodeProgressQrPayload(rawCode, ALL_QUESTION_IDS);
     if (!decoded) return false;
     const mergedQ = mergeQuestionProgressMaps(
       progressMapRef.current,
@@ -598,6 +603,49 @@ export default function App() {
     scheduleCloudSave();
     return true;
   };
+
+  // Auto-import progress when opened via QR code link (?sync=Q1...)
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const syncParam = url.searchParams.get('sync');
+      if (!syncParam) return;
+
+      const decoded = decodeProgressQrPayload(syncParam, ALL_QUESTION_IDS);
+      url.searchParams.delete('sync');
+      window.history.replaceState(
+        {},
+        '',
+        url.pathname + url.search + url.hash
+      );
+
+      if (!decoded) return;
+      const mergedQ = mergeQuestionProgressMaps(
+        progressMapRef.current,
+        decoded.questions
+      );
+      const mergedT = mergeTicketRecordsMaps(
+        ticketRecordsRef.current,
+        decoded.tickets
+      );
+      setProgressMap(mergedQ);
+      setTicketRecords(mergedT);
+      try {
+        localStorage.setItem(STORAGE_PROGRESS_KEY, JSON.stringify(mergedQ));
+        localStorage.setItem(STORAGE_TICKETS_KEY, JSON.stringify(mergedT));
+      } catch {
+        // ignore
+      }
+      const solvedAfter = Object.values(mergedQ).filter(
+        (p) => p.status === 'correct' || p.status === 'mastered'
+      ).length;
+      setQrImportNotice(
+        `Прогресс успешно перенесён по QR-коду! Освоено вопросов: ${solvedAfter}`
+      );
+    } catch {
+      // ignore URL errors
+    }
+  }, []);
 
   // Record an answer for a question
   const handleRecordAnswer = (questionId: string, isCorrect: boolean) => {
@@ -954,6 +1002,20 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      {qrImportNotice && (
+        <div className="bg-emerald-600 text-white px-4 py-2.5 text-xs sm:text-sm font-medium flex items-center justify-between gap-3">
+          <span className="max-w-7xl mx-auto flex-1 text-center">
+            ✓ {qrImportNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setQrImportNotice(null)}
+            className="p-1 rounded hover:bg-emerald-700 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* Top Bar Contract: Single-row <header> with 3 distinct zones separated by gap-8 */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
@@ -2519,6 +2581,7 @@ export default function App() {
         lastSyncedAt={lastSyncedAt}
         progressMap={progressMap}
         ticketRecords={ticketRecords}
+        allQuestionIds={ALL_QUESTION_IDS}
         onImportTransferCode={handleImportTransferCode}
         onForceSync={handleForceCloudSync}
         onReconnectSession={handleReconnectSession}

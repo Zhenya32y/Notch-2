@@ -14,8 +14,9 @@ import {
   Users,
   ArrowUpRight,
   Copy,
-  Download,
+  QrCode,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   auth,
   googleProvider,
@@ -33,9 +34,9 @@ import {
   savePersistedAuthUser,
   savePersistedEmailCredentials,
   clearPersistedAuthSession,
-  encodeProgressTransferCode,
   User,
 } from '../lib/firebase';
+import { buildProgressQrUrl } from '../lib/qrSync';
 import { TicketAttemptRecord, UserQuestionProgress } from '../types/quiz';
 
 interface AuthModalProps {
@@ -48,6 +49,7 @@ interface AuthModalProps {
   lastSyncedAt: number | null;
   progressMap: Record<string, UserQuestionProgress>;
   ticketRecords: Record<number, TicketAttemptRecord>;
+  allQuestionIds: string[];
   onImportTransferCode: (rawCode: string) => boolean;
   onForceSync: () => Promise<{ ok: boolean; reason?: string }>;
   onReconnectSession: () => void;
@@ -65,6 +67,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   lastSyncedAt,
   progressMap,
   ticketRecords,
+  allQuestionIds,
   onImportTransferCode,
   onForceSync,
   onReconnectSession,
@@ -568,7 +571,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                   {syncErrorReason === 'quota-exceeded'
-                    ? 'Дневной бесплатный лимит записей Firestore временно исчерпан и сбросится завтра. Весь прогресс сохраняется на устройстве, а перенести его на телефон прямо сейчас можно кнопкой «Перенос по коду» ниже.'
+                    ? 'Дневной бесплатный лимит записей Firestore временно исчерпан и сбросится завтра. Весь прогресс сохраняется на устройстве, а перенести его на телефон прямо сейчас можно по QR-коду ниже.'
                     : 'Все ваши решённые билеты, изученные разделы, избранные вопросы и ошибки автоматически объединяются в облаке и доступны при входе с телефона, планшета или компьютера.'}
                 </p>
                 {lastSyncedAt && (
@@ -580,7 +583,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
             )}
 
-            {/* Instant Code Transfer fallback (always works between PC and Phone, even offline or over quota) */}
+            {/* Instant QR Transfer (camera scan opens URL and merges automatically) */}
             <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
               <button
                 type="button"
@@ -588,84 +591,93 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="w-full flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>Перенести прогресс вручную (ПК ↔ Телефон)</span>
+                  <QrCode className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>Перенести прогресс по QR-коду (ПК ↔ Телефон)</span>
                 </span>
                 <span className="text-[11px] text-blue-600 dark:text-blue-400">
-                  {transferPanelOpen ? 'Скрыть' : 'Открыть'}
+                  {transferPanelOpen ? 'Скрыть' : 'Показать QR'}
                 </span>
               </button>
 
-              {transferPanelOpen && (
-                <div className="space-y-2.5 pt-1 border-t border-slate-200 dark:border-slate-800 text-xs">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const code = encodeProgressTransferCode(
-                        progressMap,
-                        ticketRecords
-                      );
-                      try {
-                        await navigator.clipboard.writeText(code);
-                        setCopiedTransferCode(true);
-                        setErrorMessage(null);
-                        setInfoMessage(
-                          'Код прогресса скопирован! Отправьте его себе (например, в «Избранное» Telegram) и вставьте на другом устройстве.'
-                        );
-                        window.setTimeout(() => setCopiedTransferCode(false), 2500);
-                      } catch {
-                        setTransferCodeInput(code);
-                        setInfoMessage(
-                          'Скопируйте код из поля ниже вручную и вставьте на другом устройстве.'
-                        );
-                      }
-                    }}
-                    className="w-full py-2 px-3 rounded-lg font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>
-                      {copiedTransferCode
-                        ? 'Код скопирован ✓'
-                        : 'Скопировать код прогресса с этого устройства'}
-                    </span>
-                  </button>
+              {transferPanelOpen && (() => {
+                const qrUrl = buildProgressQrUrl(
+                  progressMap,
+                  ticketRecords,
+                  allQuestionIds
+                );
+                return (
+                  <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
+                        <QRCodeSVG value={qrUrl} size={196} level="L" />
+                      </div>
+                      <p className="text-[11px] text-center text-slate-600 dark:text-slate-300 leading-snug max-w-xs">
+                        Наведите камеру телефона на QR-код и откройте предложенную ссылку — весь прогресс перенесётся автоматически.
+                      </p>
+                    </div>
 
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={transferCodeInput}
-                      onChange={(e) => setTransferCodeInput(e.target.value)}
-                      placeholder="Вставьте код вида EESIS1:..."
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                    />
                     <button
                       type="button"
-                      onClick={() => {
-                        setErrorMessage(null);
-                        setInfoMessage(null);
-                        if (!transferCodeInput.trim()) {
-                          setErrorMessage('Вставьте код переноса прогресса.');
-                          return;
-                        }
-                        const ok = onImportTransferCode(transferCodeInput);
-                        if (ok) {
-                          setTransferCodeInput('');
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(qrUrl);
+                          setCopiedTransferCode(true);
+                          setErrorMessage(null);
                           setInfoMessage(
-                            'Прогресс с другого устройства успешно объединён и добавлен!'
+                            'Короткая ссылка переноса скопирована! Откройте её на другом устройстве.'
                           );
-                        } else {
-                          setErrorMessage(
-                            'Неверный код переноса. Проверьте, что код скопирован полностью.'
-                          );
+                          window.setTimeout(() => setCopiedTransferCode(false), 2500);
+                        } catch {
+                          setTransferCodeInput(qrUrl);
                         }
                       }}
-                      className="px-3 py-1.5 rounded-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white shrink-0 cursor-pointer"
+                      className="w-full py-1.5 px-3 rounded-lg font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      Загрузить
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>
+                        {copiedTransferCode
+                          ? 'Ссылка скопирована ✓'
+                          : 'Скопировать ссылку переноса'}
+                      </span>
                     </button>
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={transferCodeInput}
+                        onChange={(e) => setTransferCodeInput(e.target.value)}
+                        placeholder="Или вставьте ссылку / код сюда..."
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrorMessage(null);
+                          setInfoMessage(null);
+                          if (!transferCodeInput.trim()) {
+                            setErrorMessage('Вставьте ссылку или код переноса.');
+                            return;
+                          }
+                          const ok = onImportTransferCode(transferCodeInput);
+                          if (ok) {
+                            setTransferCodeInput('');
+                            setInfoMessage(
+                              'Прогресс с другого устройства успешно объединён!'
+                            );
+                          } else {
+                            setErrorMessage(
+                              'Не удалось распознать ссылку или код переноса.'
+                            );
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white shrink-0 cursor-pointer"
+                      >
+                        Загрузить
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
 
             {errorMessage && (

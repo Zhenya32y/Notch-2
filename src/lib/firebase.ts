@@ -547,6 +547,7 @@ export function areSerializedMapsEqual(a: unknown, b: unknown): boolean {
 
 export interface SyncProgressResult {
   syncedToServer: boolean;
+  hasLocalUnsynced?: boolean;
   reason?: 'invalid-user' | 'unverified' | 'no-auth' | 'offline' | 'quota-exceeded';
   mergedQuestions: Record<string, UserQuestionProgress>;
   mergedTickets: Record<number, TicketAttemptRecord>;
@@ -563,6 +564,7 @@ export async function saveUserProgressToCloud(
     fetchFromServer?: boolean;
     bypassCooldown?: boolean;
     syncAccountSummary?: boolean;
+    readOnly?: boolean;
   }
 ): Promise<SyncProgressResult> {
   if (
@@ -683,33 +685,16 @@ export async function saveUserProgressToCloud(
   let finalQuestionsMap = progressMap;
   let finalTicketsMap = ticketRecords;
   let wroteProgressDoc = false;
+  let hasLocalUnsynced = false;
 
   if (!snap.exists()) {
-    if (!options?.bypassCooldown && isQuotaCooldownActive()) {
-      return {
-        syncedToServer: false,
-        reason: 'quota-exceeded',
-        mergedQuestions: progressMap,
-        mergedTickets: ticketRecords,
-      };
-    }
-    try {
-      await setDoc(docRef, {
-        userId: user.uid,
-        displayName,
-        questionsProgress: initialSanitizedQ,
-        ticketsProgress: initialSanitizedT,
-        solvedCount: initialStats.boundedSolved,
-        mistakesCount: initialStats.boundedMistakes,
-        passedTicketsCount: initialStats.passedTicketsCount,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      clearQuotaCooldown();
-      wroteProgressDoc = true;
-    } catch (error) {
-      if (isQuotaExceededError(error)) {
-        markQuotaExceeded();
+    const hasAnyLocal =
+      Object.keys(initialSanitizedQ).length > 0 ||
+      Object.keys(initialSanitizedT).length > 0;
+    if (options?.readOnly) {
+      hasLocalUnsynced = hasAnyLocal;
+    } else {
+      if (!options?.bypassCooldown && isQuotaCooldownActive()) {
         return {
           syncedToServer: false,
           reason: 'quota-exceeded',
@@ -717,15 +702,40 @@ export async function saveUserProgressToCloud(
           mergedTickets: ticketRecords,
         };
       }
-      if (isOfflineFirestoreError(error)) {
-        return {
-          syncedToServer: false,
-          reason: 'offline',
-          mergedQuestions: progressMap,
-          mergedTickets: ticketRecords,
-        };
+      try {
+        await setDoc(docRef, {
+          userId: user.uid,
+          displayName,
+          questionsProgress: initialSanitizedQ,
+          ticketsProgress: initialSanitizedT,
+          solvedCount: initialStats.boundedSolved,
+          mistakesCount: initialStats.boundedMistakes,
+          passedTicketsCount: initialStats.passedTicketsCount,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        clearQuotaCooldown();
+        wroteProgressDoc = true;
+      } catch (error) {
+        if (isQuotaExceededError(error)) {
+          markQuotaExceeded();
+          return {
+            syncedToServer: false,
+            reason: 'quota-exceeded',
+            mergedQuestions: progressMap,
+            mergedTickets: ticketRecords,
+          };
+        }
+        if (isOfflineFirestoreError(error)) {
+          return {
+            syncedToServer: false,
+            reason: 'offline',
+            mergedQuestions: progressMap,
+            mergedTickets: ticketRecords,
+          };
+        }
+        handleFirestoreError(error, OperationType.CREATE, docPath);
       }
-      handleFirestoreError(error, OperationType.CREATE, docPath);
     }
   } else {
     const cloudData = snap.data() || {};
@@ -756,29 +766,10 @@ export async function saveUserProgressToCloud(
       cloudData.displayName !== displayName;
 
     if (needsCloudUpdate) {
-      if (!options?.bypassCooldown && isQuotaCooldownActive()) {
-        return {
-          syncedToServer: false,
-          reason: 'quota-exceeded',
-          mergedQuestions: finalQuestionsMap,
-          mergedTickets: finalTicketsMap,
-        };
-      }
-      try {
-        await updateDoc(docRef, {
-          displayName,
-          questionsProgress: sanitizedMergedQ,
-          ticketsProgress: sanitizedMergedT,
-          solvedCount: mergedStats.boundedSolved,
-          mistakesCount: mergedStats.boundedMistakes,
-          passedTicketsCount: mergedStats.passedTicketsCount,
-          updatedAt: serverTimestamp(),
-        });
-        clearQuotaCooldown();
-        wroteProgressDoc = true;
-      } catch (error) {
-        if (isQuotaExceededError(error)) {
-          markQuotaExceeded();
+      if (options?.readOnly) {
+        hasLocalUnsynced = true;
+      } else {
+        if (!options?.bypassCooldown && isQuotaCooldownActive()) {
           return {
             syncedToServer: false,
             reason: 'quota-exceeded',
@@ -786,15 +777,38 @@ export async function saveUserProgressToCloud(
             mergedTickets: finalTicketsMap,
           };
         }
-        if (isOfflineFirestoreError(error)) {
-          return {
-            syncedToServer: false,
-            reason: 'offline',
-            mergedQuestions: finalQuestionsMap,
-            mergedTickets: finalTicketsMap,
-          };
+        try {
+          await updateDoc(docRef, {
+            displayName,
+            questionsProgress: sanitizedMergedQ,
+            ticketsProgress: sanitizedMergedT,
+            solvedCount: mergedStats.boundedSolved,
+            mistakesCount: mergedStats.boundedMistakes,
+            passedTicketsCount: mergedStats.passedTicketsCount,
+            updatedAt: serverTimestamp(),
+          });
+          clearQuotaCooldown();
+          wroteProgressDoc = true;
+        } catch (error) {
+          if (isQuotaExceededError(error)) {
+            markQuotaExceeded();
+            return {
+              syncedToServer: false,
+              reason: 'quota-exceeded',
+              mergedQuestions: finalQuestionsMap,
+              mergedTickets: finalTicketsMap,
+            };
+          }
+          if (isOfflineFirestoreError(error)) {
+            return {
+              syncedToServer: false,
+              reason: 'offline',
+              mergedQuestions: finalQuestionsMap,
+              mergedTickets: finalTicketsMap,
+            };
+          }
+          handleFirestoreError(error, OperationType.UPDATE, docPath);
         }
-        handleFirestoreError(error, OperationType.UPDATE, docPath);
       }
     }
   }
@@ -817,8 +831,9 @@ export async function saveUserProgressToCloud(
     });
   }
 
-  // Sync UserAccount summary only during initial session connect or explicit manual sync
+  // Sync UserAccount summary only during initial session connect or explicit manual sync (never in readOnly mode)
   if (
+    !options?.readOnly &&
     options?.syncAccountSummary &&
     user.email &&
     user.email.length >= 3 &&
@@ -885,6 +900,7 @@ export async function saveUserProgressToCloud(
 
   return {
     syncedToServer: true,
+    hasLocalUnsynced,
     mergedQuestions: finalQuestionsMap,
     mergedTickets: finalTicketsMap,
   };
@@ -894,12 +910,14 @@ export async function syncUserProgressWithCloud(
   user: User,
   progressMap: Record<string, UserQuestionProgress>,
   ticketRecords: Record<number, TicketAttemptRecord>,
-  bypassCooldown = false
+  bypassCooldown = false,
+  readOnly = false
 ): Promise<SyncProgressResult> {
   return saveUserProgressToCloud(user, progressMap, ticketRecords, {
     fetchFromServer: true,
     bypassCooldown,
-    syncAccountSummary: true,
+    syncAccountSummary: !readOnly,
+    readOnly,
   });
 }
 

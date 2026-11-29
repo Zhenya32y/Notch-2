@@ -61,6 +61,7 @@ import {
   isOfflineFirestoreError,
   isQuotaExceededError,
   areSerializedMapsEqual,
+  decodeProgressTransferCode,
   OperationType,
   isUserAdmin,
   savePersistedAuthUser,
@@ -163,20 +164,28 @@ export default function App() {
     'idle' | 'syncing' | 'synced' | 'error'
   >('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
-  const isApplyingRemoteRef = React.useRef<boolean>(false);
+  const [syncErrorReason, setSyncErrorReason] = useState<string | null>(null);
   const initialCloudMergeDoneRef = React.useRef<string | null>(null);
-  const localMutationVersionRef = React.useRef<number>(0);
-  const lastSyncedMutationVersionRef = React.useRef<number>(0);
+  const hasPendingCloudWriteRef = React.useRef<boolean>(false);
+  const cloudSaveTimerRef = React.useRef<number | null>(null);
   const progressMapRef = React.useRef(progressMap);
   const ticketRecordsRef = React.useRef(ticketRecords);
+  const currentUserRef = React.useRef(currentUser);
+  const firebaseLiveUidRef = React.useRef(firebaseLiveUid);
   progressMapRef.current = progressMap;
   ticketRecordsRef.current = ticketRecords;
+  currentUserRef.current = currentUser;
+  firebaseLiveUidRef.current = firebaseLiveUid;
   const previousUidRef = React.useRef<string | null>(
     loadPersistedAuthUser()?.uid || null
   );
 
   const clearLocalSessionStateOnSignOut = React.useCallback(() => {
-    isApplyingRemoteRef.current = true;
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
+    }
+    hasPendingCloudWriteRef.current = false;
     setProgressMap({});
     setTicketRecords({});
     setSectionSessionsMap({});
@@ -195,9 +204,6 @@ export default function App() {
       // Clone session object so QuizRunner resets all answered questions on screen to clean state
       return { ...prev, initialIndex: 0, initialAnswersMap: {} };
     });
-    window.setTimeout(() => {
-      isApplyingRemoteRef.current = false;
-    }, 150);
   }, []);
 
   // Track Firebase Auth State & guarantee persistent login until explicit sign-out
@@ -256,13 +262,13 @@ export default function App() {
     return () => unsub();
   }, [clearLocalSessionStateOnSignOut]);
 
-  // Real-time Firestore listener & initial server pull-merge when user is authenticated
+  // Read-only Firestore listener & one-time initial merge per session
   useEffect(() => {
     if (!authReady || !currentUser) return;
 
     if (firebaseLiveUid !== currentUser.uid) {
-      // Session loaded only from localStorage without live Firebase token: do NOT claim cloud sync is done
       setSyncStatus('idle');
+      setSyncErrorReason(null);
       return;
     }
 
@@ -270,13 +276,12 @@ export default function App() {
     const docPath = `userProgress/${currentUser.uid}`;
     const docRef = doc(db, 'userProgress', currentUser.uid);
 
-    // Step 1: Pull fresh cloud state from server and merge before any auto-push can run
+    // 1. Once on connect: pull from server, merge with local, push only if local has extras
     if (
       currentUser.emailVerified &&
       initialCloudMergeDoneRef.current !== currentUser.uid
     ) {
       setSyncStatus('syncing');
-      const syncStartMutationVer = localMutationVersionRef.current;
       syncUserProgressWithCloud(
         currentUser,
         progressMapRef.current,
@@ -284,47 +289,43 @@ export default function App() {
       )
         .then((res) => {
           if (cancelled) return;
+          initialCloudMergeDoneRef.current = currentUser.uid;
+          setProgressMap((prev) =>
+            areSerializedMapsEqual(prev, res.mergedQuestions)
+              ? prev
+              : res.mergedQuestions
+          );
+          setTicketRecords((prev) =>
+            areSerializedMapsEqual(prev, res.mergedTickets)
+              ? prev
+              : res.mergedTickets
+          );
           if (res.syncedToServer) {
-            initialCloudMergeDoneRef.current = currentUser.uid;
-            lastSyncedMutationVersionRef.current = syncStartMutationVer;
-            isApplyingRemoteRef.current = true;
-            setProgressMap((prev) =>
-              areSerializedMapsEqual(prev, res.mergedQuestions)
-                ? prev
-                : res.mergedQuestions
-            );
-            setTicketRecords((prev) =>
-              areSerializedMapsEqual(prev, res.mergedTickets)
-                ? prev
-                : res.mergedTickets
-            );
+            hasPendingCloudWriteRef.current = false;
+            setSyncErrorReason(null);
             setSyncStatus('synced');
             setLastSyncedAt(Date.now());
-            window.setTimeout(() => {
-              isApplyingRemoteRef.current = false;
-            }, 150);
           } else {
             if (res.reason === 'quota-exceeded') {
-              initialCloudMergeDoneRef.current = currentUser.uid;
-              setSyncStatus('error');
-            } else {
-              setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
+              hasPendingCloudWriteRef.current = true;
             }
+            setSyncErrorReason(res.reason || null);
+            setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
           }
         })
         .catch(() => {
-          if (!cancelled) setSyncStatus('error');
+          if (!cancelled) {
+            setSyncErrorReason('error');
+            setSyncStatus('error');
+          }
         });
     }
 
-    // Step 2: Subscribe for real-time updates from other devices
+    // 2. Read-only live listener for updates made on other devices
     const unsub = onSnapshot(
       docRef,
       (snapshot) => {
-        if (cancelled) return;
-        if (!snapshot.exists()) {
-          return;
-        }
+        if (cancelled || !snapshot.exists()) return;
 
         const data = snapshot.data();
         const cloudQuestions = (data.questionsProgress || {}) as Record<
@@ -336,7 +337,6 @@ export default function App() {
           TicketAttemptRecord
         >;
 
-        isApplyingRemoteRef.current = true;
         setProgressMap((prevLocal) => {
           const merged = mergeQuestionProgressMaps(prevLocal, cloudQuestions);
           return areSerializedMapsEqual(prevLocal, merged) ? prevLocal : merged;
@@ -348,16 +348,12 @@ export default function App() {
             : merged;
         });
 
-        // Only mark synced & initial merge complete once confirmed by server (not stale cache)
         if (!snapshot.metadata.fromCache) {
           initialCloudMergeDoneRef.current = currentUser.uid;
+          setSyncErrorReason(null);
           setSyncStatus('synced');
           setLastSyncedAt(Date.now());
         }
-
-        window.setTimeout(() => {
-          isApplyingRemoteRef.current = false;
-        }, 150);
       },
       (error) => {
         if (cancelled) return;
@@ -366,9 +362,11 @@ export default function App() {
           return;
         }
         if (isQuotaExceededError(error)) {
+          setSyncErrorReason('quota-exceeded');
           setSyncStatus('error');
           return;
         }
+        setSyncErrorReason('error');
         setSyncStatus('error');
         handleFirestoreError(error, OperationType.GET, docPath);
       }
@@ -461,51 +459,85 @@ export default function App() {
     []
   );
 
-  // Debounced automatic cloud save ONLY when local user mutations occurred
-  useEffect(() => {
+  const flushCloudSave = React.useCallback(async () => {
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
+    }
+    const user = currentUserRef.current;
+    const liveUid = firebaseLiveUidRef.current;
     if (
-      !authReady ||
-      !currentUser ||
-      !currentUser.emailVerified ||
-      firebaseLiveUid !== currentUser.uid ||
-      initialCloudMergeDoneRef.current !== currentUser.uid ||
-      isApplyingRemoteRef.current ||
-      localMutationVersionRef.current === lastSyncedMutationVersionRef.current
+      !user ||
+      !user.emailVerified ||
+      liveUid !== user.uid ||
+      initialCloudMergeDoneRef.current !== user.uid ||
+      !hasPendingCloudWriteRef.current
     ) {
       return;
     }
 
-    const targetMutationVer = localMutationVersionRef.current;
-    const timer = window.setTimeout(() => {
-      setSyncStatus('syncing');
-      saveUserProgressToCloud(currentUser, progressMap, ticketRecords)
-        .then((res) => {
-          if (res.syncedToServer) {
-            lastSyncedMutationVersionRef.current = Math.max(
-              lastSyncedMutationVersionRef.current,
-              targetMutationVer
-            );
-            setSyncStatus('synced');
-            setLastSyncedAt(Date.now());
-          } else {
-            setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
-          }
-        })
-        .catch(() => {
-          setSyncStatus('error');
-        });
-    }, 2500);
+    hasPendingCloudWriteRef.current = false;
+    setSyncStatus('syncing');
+    try {
+      const res = await saveUserProgressToCloud(
+        user,
+        progressMapRef.current,
+        ticketRecordsRef.current
+      );
+      if (res.syncedToServer) {
+        setSyncErrorReason(null);
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+      } else {
+        hasPendingCloudWriteRef.current = true;
+        setSyncErrorReason(res.reason || null);
+        setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
+      }
+    } catch {
+      hasPendingCloudWriteRef.current = true;
+      setSyncErrorReason('error');
+      setSyncStatus('error');
+    }
+  }, []);
 
-    return () => window.clearTimeout(timer);
-  }, [progressMap, ticketRecords, authReady, currentUser, firebaseLiveUid]);
+  const scheduleCloudSave = React.useCallback(() => {
+    hasPendingCloudWriteRef.current = true;
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+    }
+    cloudSaveTimerRef.current = window.setTimeout(() => {
+      void flushCloudSave();
+    }, 5000);
+  }, [flushCloudSave]);
+
+  // Flush pending changes immediately when the user switches apps or closes tab
+  useEffect(() => {
+    const onHiddenOrLeave = () => {
+      if (
+        document.visibilityState === 'hidden' &&
+        hasPendingCloudWriteRef.current
+      ) {
+        void flushCloudSave();
+      }
+    };
+    document.addEventListener('visibilitychange', onHiddenOrLeave);
+    window.addEventListener('pagehide', onHiddenOrLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', onHiddenOrLeave);
+      window.removeEventListener('pagehide', onHiddenOrLeave);
+    };
+  }, [flushCloudSave]);
 
   const handleForceCloudSync = async (): Promise<{
     ok: boolean;
     reason?: string;
   }> => {
     if (!currentUser) return { ok: false, reason: 'no-auth' };
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
+    }
     setSyncStatus('syncing');
-    const targetMutationVer = localMutationVersionRef.current;
     try {
       const res = await syncUserProgressWithCloud(
         currentUser,
@@ -515,11 +547,8 @@ export default function App() {
       );
       if (res.syncedToServer) {
         initialCloudMergeDoneRef.current = currentUser.uid;
-        lastSyncedMutationVersionRef.current = Math.max(
-          lastSyncedMutationVersionRef.current,
-          targetMutationVer
-        );
-        isApplyingRemoteRef.current = true;
+        hasPendingCloudWriteRef.current = false;
+        setSyncErrorReason(null);
         setProgressMap((prev) =>
           areSerializedMapsEqual(prev, res.mergedQuestions)
             ? prev
@@ -532,14 +561,13 @@ export default function App() {
         );
         setSyncStatus('synced');
         setLastSyncedAt(Date.now());
-        window.setTimeout(() => {
-          isApplyingRemoteRef.current = false;
-        }, 150);
         return { ok: true };
       }
+      setSyncErrorReason(res.reason || null);
       setSyncStatus(res.reason === 'offline' ? 'idle' : 'error');
       return { ok: false, reason: res.reason };
     } catch {
+      setSyncErrorReason('error');
       setSyncStatus('error');
       return { ok: false, reason: 'error' };
     }
@@ -550,12 +578,29 @@ export default function App() {
     setFirebaseLiveUid(null);
     initialCloudMergeDoneRef.current = null;
     setSyncStatus('idle');
+    setSyncErrorReason(null);
     setCurrentUser(null);
+  };
+
+  const handleImportTransferCode = (rawCode: string): boolean => {
+    const decoded = decodeProgressTransferCode(rawCode);
+    if (!decoded) return false;
+    const mergedQ = mergeQuestionProgressMaps(
+      progressMapRef.current,
+      decoded.questions
+    );
+    const mergedT = mergeTicketRecordsMaps(
+      ticketRecordsRef.current,
+      decoded.tickets
+    );
+    setProgressMap(mergedQ);
+    setTicketRecords(mergedT);
+    scheduleCloudSave();
+    return true;
   };
 
   // Record an answer for a question
   const handleRecordAnswer = (questionId: string, isCorrect: boolean) => {
-    localMutationVersionRef.current += 1;
     setProgressMap((prev) => {
       const existing = prev[questionId] || {
         questionId,
@@ -589,11 +634,11 @@ export default function App() {
         },
       };
     });
+    scheduleCloudSave();
   };
 
   // Toggle bookmark
   const handleToggleBookmark = (questionId: string) => {
-    localMutationVersionRef.current += 1;
     setProgressMap((prev) => {
       const existing = prev[questionId] || {
         questionId,
@@ -611,6 +656,7 @@ export default function App() {
         },
       };
     });
+    scheduleCloudSave();
   };
 
   // Record finished ticket
@@ -622,7 +668,6 @@ export default function App() {
     mistakesCount: number;
     timeSpentSec: number;
   }) => {
-    localMutationVersionRef.current += 1;
     setTicketRecords((prev) => ({
       ...prev,
       [result.ticketId]: {
@@ -630,6 +675,7 @@ export default function App() {
         completedAt: Date.now(),
       },
     }));
+    scheduleCloudSave();
   };
 
   // Global stats computation
@@ -873,7 +919,11 @@ export default function App() {
 
   // Reset all progress
   const handleResetAllProgress = () => {
-    isApplyingRemoteRef.current = true;
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
+    }
+    hasPendingCloudWriteRef.current = false;
     setProgressMap({});
     setTicketRecords({});
     setSectionSessionsMap({});
@@ -893,15 +943,13 @@ export default function App() {
       saveUserProgressToCloud(currentUser, {}, {}, { forceReplace: true })
         .then((res) => {
           if (res.syncedToServer) {
+            setSyncErrorReason(null);
             setSyncStatus('synced');
             setLastSyncedAt(Date.now());
           }
         })
         .catch(() => {});
     }
-    window.setTimeout(() => {
-      isApplyingRemoteRef.current = false;
-    }, 150);
   };
 
   return (
@@ -2467,7 +2515,11 @@ export default function App() {
           currentUser && firebaseLiveUid === currentUser.uid
         )}
         syncStatus={syncStatus}
+        syncErrorReason={syncErrorReason}
         lastSyncedAt={lastSyncedAt}
+        progressMap={progressMap}
+        ticketRecords={ticketRecords}
+        onImportTransferCode={handleImportTransferCode}
         onForceSync={handleForceCloudSync}
         onReconnectSession={handleReconnectSession}
         onOpenAdminUsers={() => {

@@ -13,6 +13,8 @@ import {
   KeyRound,
   Users,
   ArrowUpRight,
+  Copy,
+  Download,
 } from 'lucide-react';
 import {
   auth,
@@ -31,8 +33,10 @@ import {
   savePersistedAuthUser,
   savePersistedEmailCredentials,
   clearPersistedAuthSession,
+  encodeProgressTransferCode,
   User,
 } from '../lib/firebase';
+import { TicketAttemptRecord, UserQuestionProgress } from '../types/quiz';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -40,7 +44,11 @@ interface AuthModalProps {
   currentUser: User | null;
   isCloudSessionActive: boolean;
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  syncErrorReason?: string | null;
   lastSyncedAt: number | null;
+  progressMap: Record<string, UserQuestionProgress>;
+  ticketRecords: Record<number, TicketAttemptRecord>;
+  onImportTransferCode: (rawCode: string) => boolean;
   onForceSync: () => Promise<{ ok: boolean; reason?: string }>;
   onReconnectSession: () => void;
   onUserUpdated: () => void;
@@ -53,7 +61,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   currentUser,
   isCloudSessionActive,
   syncStatus,
+  syncErrorReason,
   lastSyncedAt,
+  progressMap,
+  ticketRecords,
+  onImportTransferCode,
   onForceSync,
   onReconnectSession,
   onUserUpdated,
@@ -70,6 +82,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     useState<boolean>(false);
   const [popupErrorHint, setPopupErrorHint] = useState<boolean>(false);
   const [networkErrorHint, setNetworkErrorHint] = useState<boolean>(false);
+  const [transferPanelOpen, setTransferPanelOpen] = useState<boolean>(false);
+  const [transferCodeInput, setTransferCodeInput] = useState<string>('');
+  const [copiedTransferCode, setCopiedTransferCode] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
@@ -544,15 +559,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       ? 'Синхронизация...'
                       : syncStatus === 'synced'
                       ? 'Синхронизировано ✓'
+                      : syncErrorReason === 'quota-exceeded'
+                      ? 'Лимит базы на сегодня'
                       : syncStatus === 'error'
                       ? 'Ошибка связи'
                       : 'Ожидание сети'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Все ваши решённые билеты, изученные разделы, избранные вопросы и
-                  ошибки автоматически объединяются в облаке и доступны при входе с
-                  телефона, планшета или компьютера.
+                  {syncErrorReason === 'quota-exceeded'
+                    ? 'Дневной бесплатный лимит записей Firestore временно исчерпан и сбросится завтра. Весь прогресс сохраняется на устройстве, а перенести его на телефон прямо сейчас можно кнопкой «Перенос по коду» ниже.'
+                    : 'Все ваши решённые билеты, изученные разделы, избранные вопросы и ошибки автоматически объединяются в облаке и доступны при входе с телефона, планшета или компьютера.'}
                 </p>
                 {lastSyncedAt && (
                   <p className="text-[11px] font-mono text-slate-500">
@@ -562,6 +579,94 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 )}
               </div>
             )}
+
+            {/* Instant Code Transfer fallback (always works between PC and Phone, even offline or over quota) */}
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setTransferPanelOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>Перенести прогресс вручную (ПК ↔ Телефон)</span>
+                </span>
+                <span className="text-[11px] text-blue-600 dark:text-blue-400">
+                  {transferPanelOpen ? 'Скрыть' : 'Открыть'}
+                </span>
+              </button>
+
+              {transferPanelOpen && (
+                <div className="space-y-2.5 pt-1 border-t border-slate-200 dark:border-slate-800 text-xs">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const code = encodeProgressTransferCode(
+                        progressMap,
+                        ticketRecords
+                      );
+                      try {
+                        await navigator.clipboard.writeText(code);
+                        setCopiedTransferCode(true);
+                        setErrorMessage(null);
+                        setInfoMessage(
+                          'Код прогресса скопирован! Отправьте его себе (например, в «Избранное» Telegram) и вставьте на другом устройстве.'
+                        );
+                        window.setTimeout(() => setCopiedTransferCode(false), 2500);
+                      } catch {
+                        setTransferCodeInput(code);
+                        setInfoMessage(
+                          'Скопируйте код из поля ниже вручную и вставьте на другом устройстве.'
+                        );
+                      }
+                    }}
+                    className="w-full py-2 px-3 rounded-lg font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>
+                      {copiedTransferCode
+                        ? 'Код скопирован ✓'
+                        : 'Скопировать код прогресса с этого устройства'}
+                    </span>
+                  </button>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={transferCodeInput}
+                      onChange={(e) => setTransferCodeInput(e.target.value)}
+                      placeholder="Вставьте код вида EESIS1:..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage(null);
+                        setInfoMessage(null);
+                        if (!transferCodeInput.trim()) {
+                          setErrorMessage('Вставьте код переноса прогресса.');
+                          return;
+                        }
+                        const ok = onImportTransferCode(transferCodeInput);
+                        if (ok) {
+                          setTransferCodeInput('');
+                          setInfoMessage(
+                            'Прогресс с другого устройства успешно объединён и добавлен!'
+                          );
+                        } else {
+                          setErrorMessage(
+                            'Неверный код переноса. Проверьте, что код скопирован полностью.'
+                          );
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white shrink-0 cursor-pointer"
+                    >
+                      Загрузить
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {errorMessage && (
               <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200">

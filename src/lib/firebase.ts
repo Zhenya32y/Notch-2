@@ -21,8 +21,7 @@ import {
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   setLogLevel,
   collection,
   doc,
@@ -47,15 +46,13 @@ try {
 
 const app = initializeApp(firebaseConfig);
 
-// Configure Long Polling + Persistent Cache so Firestore works reliably behind proxies/ISPs
+// Configure Long Polling + Memory Cache (localStorage already handles offline persistence without stuck IndexedDB write queues)
 try {
   initializeFirestore(
     app,
     {
       experimentalForceLongPolling: true,
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
+      localCache: memoryLocalCache(),
     },
     firebaseConfig.firestoreDatabaseId
   );
@@ -301,10 +298,37 @@ export function isQuotaExceededError(error: unknown): boolean {
   );
 }
 
-let quotaCooldownUntilMs = 0;
+const QUOTA_COOLDOWN_STORAGE_KEY = 'eesis_firestore_write_cooldown_v1';
+
+let quotaCooldownUntilMs = (() => {
+  try {
+    const raw = localStorage.getItem(QUOTA_COOLDOWN_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
+})();
 
 export function markQuotaExceeded(): void {
-  quotaCooldownUntilMs = Date.now() + 15 * 60 * 1000;
+  quotaCooldownUntilMs = Date.now() + 60 * 60 * 1000;
+  try {
+    localStorage.setItem(
+      QUOTA_COOLDOWN_STORAGE_KEY,
+      String(quotaCooldownUntilMs)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function clearQuotaCooldown(): void {
+  quotaCooldownUntilMs = 0;
+  try {
+    localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export function isQuotaCooldownActive(): boolean {
@@ -534,7 +558,12 @@ export async function saveUserProgressToCloud(
   user: User,
   progressMap: Record<string, UserQuestionProgress>,
   ticketRecords: Record<number, TicketAttemptRecord>,
-  options?: { forceReplace?: boolean; fetchFromServer?: boolean; bypassCooldown?: boolean }
+  options?: {
+    forceReplace?: boolean;
+    fetchFromServer?: boolean;
+    bypassCooldown?: boolean;
+    syncAccountSummary?: boolean;
+  }
 ): Promise<SyncProgressResult> {
   if (
     !user ||
@@ -612,7 +641,7 @@ export async function saveUserProgressToCloud(
     };
   }
 
-  if (!options?.bypassCooldown && isQuotaCooldownActive()) {
+  if (!options?.bypassCooldown && !options?.fetchFromServer && isQuotaCooldownActive()) {
     return {
       syncedToServer: false,
       reason: 'quota-exceeded',
@@ -656,6 +685,14 @@ export async function saveUserProgressToCloud(
   let wroteProgressDoc = false;
 
   if (!snap.exists()) {
+    if (!options?.bypassCooldown && isQuotaCooldownActive()) {
+      return {
+        syncedToServer: false,
+        reason: 'quota-exceeded',
+        mergedQuestions: progressMap,
+        mergedTickets: ticketRecords,
+      };
+    }
     try {
       await setDoc(docRef, {
         userId: user.uid,
@@ -668,6 +705,7 @@ export async function saveUserProgressToCloud(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      clearQuotaCooldown();
       wroteProgressDoc = true;
     } catch (error) {
       if (isQuotaExceededError(error)) {
@@ -718,6 +756,14 @@ export async function saveUserProgressToCloud(
       cloudData.displayName !== displayName;
 
     if (needsCloudUpdate) {
+      if (!options?.bypassCooldown && isQuotaCooldownActive()) {
+        return {
+          syncedToServer: false,
+          reason: 'quota-exceeded',
+          mergedQuestions: finalQuestionsMap,
+          mergedTickets: finalTicketsMap,
+        };
+      }
       try {
         await updateDoc(docRef, {
           displayName,
@@ -728,6 +774,7 @@ export async function saveUserProgressToCloud(
           passedTicketsCount: mergedStats.passedTicketsCount,
           updatedAt: serverTimestamp(),
         });
+        clearQuotaCooldown();
         wroteProgressDoc = true;
       } catch (error) {
         if (isQuotaExceededError(error)) {
@@ -770,70 +817,68 @@ export async function saveUserProgressToCloud(
     });
   }
 
-  // Only sync UserAccount directory record when account summary stats/metadata actually changed
-  const accountSig = `${displayName}|${authProvider}|${finalStats.boundedSolved}|${finalStats.boundedMistakes}|${finalStats.boundedBookmarked}`;
-  const prevAccountSig = lastSyncedAccountSigByUid.get(user.uid);
-  const shouldSyncAccountDoc =
-    (wroteProgressDoc && prevAccountSig !== accountSig) || !prevAccountSig;
-
+  // Sync UserAccount summary only during initial session connect or explicit manual sync
   if (
-    shouldSyncAccountDoc &&
+    options?.syncAccountSummary &&
     user.email &&
     user.email.length >= 3 &&
     user.email.length <= 254
   ) {
-    const accountPath = `userAccounts/${user.uid}`;
-    const accountRef = doc(db, 'userAccounts', user.uid);
+    const accountSig = `${displayName}|${authProvider}|${finalStats.boundedSolved}|${finalStats.boundedMistakes}|${finalStats.boundedBookmarked}`;
+    if (lastSyncedAccountSigByUid.get(user.uid) !== accountSig) {
+      const accountPath = `userAccounts/${user.uid}`;
+      const accountRef = doc(db, 'userAccounts', user.uid);
 
-    try {
-      const accSnap = options?.fetchFromServer
-        ? await getDocFromServer(accountRef)
-        : await getDoc(accountRef);
+      try {
+        const accSnap = options?.fetchFromServer
+          ? await getDocFromServer(accountRef)
+          : await getDoc(accountRef);
 
-      if (!accSnap.exists()) {
-        await setDoc(accountRef, {
-          userId: user.uid,
-          email: user.email,
-          displayName,
-          authProvider,
-          solvedCount: finalStats.boundedSolved,
-          mistakesCount: finalStats.boundedMistakes,
-          bookmarkedCount: finalStats.boundedBookmarked,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const accData = accSnap.data() || {};
-        const accMatches =
-          accData.displayName === displayName &&
-          accData.authProvider === authProvider &&
-          Number(accData.solvedCount) === finalStats.boundedSolved &&
-          Number(accData.mistakesCount) === finalStats.boundedMistakes &&
-          Number(accData.bookmarkedCount) === finalStats.boundedBookmarked;
-        if (!accMatches) {
-          await updateDoc(accountRef, {
+        if (!accSnap.exists()) {
+          await setDoc(accountRef, {
+            userId: user.uid,
+            email: user.email,
             displayName,
             authProvider,
             solvedCount: finalStats.boundedSolved,
             mistakesCount: finalStats.boundedMistakes,
             bookmarkedCount: finalStats.boundedBookmarked,
+            createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+        } else {
+          const accData = accSnap.data() || {};
+          const accMatches =
+            accData.displayName === displayName &&
+            accData.authProvider === authProvider &&
+            Number(accData.solvedCount) === finalStats.boundedSolved &&
+            Number(accData.mistakesCount) === finalStats.boundedMistakes &&
+            Number(accData.bookmarkedCount) === finalStats.boundedBookmarked;
+          if (!accMatches) {
+            await updateDoc(accountRef, {
+              displayName,
+              authProvider,
+              solvedCount: finalStats.boundedSolved,
+              mistakesCount: finalStats.boundedMistakes,
+              bookmarkedCount: finalStats.boundedBookmarked,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
-      }
-      lastSyncedAccountSigByUid.set(user.uid, accountSig);
-    } catch (error) {
-      if (isQuotaExceededError(error)) {
-        markQuotaExceeded();
-        return {
-          syncedToServer: false,
-          reason: 'quota-exceeded',
-          mergedQuestions: finalQuestionsMap,
-          mergedTickets: finalTicketsMap,
-        };
-      }
-      if (!isOfflineFirestoreError(error)) {
-        handleFirestoreError(error, OperationType.WRITE, accountPath);
+        lastSyncedAccountSigByUid.set(user.uid, accountSig);
+      } catch (error) {
+        if (isQuotaExceededError(error)) {
+          markQuotaExceeded();
+          return {
+            syncedToServer: false,
+            reason: 'quota-exceeded',
+            mergedQuestions: finalQuestionsMap,
+            mergedTickets: finalTicketsMap,
+          };
+        }
+        if (!isOfflineFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.WRITE, accountPath);
+        }
       }
     }
   }
@@ -854,7 +899,84 @@ export async function syncUserProgressWithCloud(
   return saveUserProgressToCloud(user, progressMap, ticketRecords, {
     fetchFromServer: true,
     bypassCooldown,
+    syncAccountSummary: true,
   });
+}
+
+export function encodeProgressTransferCode(
+  progressMap: Record<string, UserQuestionProgress>,
+  ticketRecords: Record<number, TicketAttemptRecord>
+): string {
+  const compactQ: Record<string, unknown[]> = {};
+  for (const [id, item] of Object.entries(progressMap)) {
+    if (!item) continue;
+    if (item.status === 'unseen' && !item.bookmarked && (item.attempts || 0) === 0) continue;
+    compactQ[id] = [
+      item.status,
+      item.attempts || 0,
+      item.correctStreak || 0,
+      item.bookmarked ? 1 : 0,
+      item.lastAnsweredAt || 0,
+      item.lastMistakeAt || 0,
+      item.bookmarkUpdatedAt || 0,
+    ];
+  }
+  const payload = JSON.stringify({
+    v: 1,
+    q: compactQ,
+    t: sanitizeTicketsProgressMap(ticketRecords),
+  });
+  const bytes = new TextEncoder().encode(payload);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return 'EESIS1:' + btoa(bin);
+}
+
+export function decodeProgressTransferCode(rawCode: string): {
+  questions: Record<string, UserQuestionProgress>;
+  tickets: Record<string, TicketAttemptRecord>;
+} | null {
+  try {
+    const trimmed = rawCode.trim();
+    if (!trimmed.startsWith('EESIS1:')) return null;
+    const b64 = trimmed.slice('EESIS1:'.length);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const jsonStr = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed || parsed.v !== 1 || typeof parsed.q !== 'object') return null;
+
+    const questions: Record<string, UserQuestionProgress> = {};
+    for (const [id, arr] of Object.entries(parsed.q as Record<string, unknown[]>)) {
+      if (!Array.isArray(arr)) continue;
+      const status =
+        arr[0] === 'correct' || arr[0] === 'mastered' || arr[0] === 'mistake'
+          ? arr[0]
+          : 'unseen';
+      questions[id] = {
+        questionId: id,
+        status,
+        attempts: Number(arr[1]) || 0,
+        correctStreak: Number(arr[2]) || 0,
+        bookmarked: Boolean(arr[3]),
+        ...(Number(arr[4]) ? { lastAnsweredAt: Number(arr[4]) } : {}),
+        ...(Number(arr[5]) ? { lastMistakeAt: Number(arr[5]) } : {}),
+        ...(Number(arr[6]) ? { bookmarkUpdatedAt: Number(arr[6]) } : {}),
+      };
+    }
+
+    return {
+      questions: sanitizeQuestionsProgressMap(questions),
+      tickets: sanitizeTicketsProgressMap(parsed.t || {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function extractTimestampMs(val: unknown): number | null {

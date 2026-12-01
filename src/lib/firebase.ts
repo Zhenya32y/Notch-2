@@ -33,6 +33,8 @@ import {
   serverTimestamp,
   query,
   where,
+  disableNetwork,
+  enableNetwork,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { TicketAttemptRecord, UserQuestionProgress } from '../types/quiz';
@@ -320,6 +322,8 @@ export function markQuotaExceeded(): void {
   } catch {
     // ignore
   }
+  // Immediately stop Firestore SDK internal 36s backoff retry loops
+  disableNetwork(db).catch(() => {});
 }
 
 export function clearQuotaCooldown(): void {
@@ -333,6 +337,20 @@ export function clearQuotaCooldown(): void {
 
 export function isQuotaCooldownActive(): boolean {
   return Date.now() < quotaCooldownUntilMs;
+}
+
+async function runWriteWithBackoffGuard<T>(writePromise: Promise<T>): Promise<T> {
+  return Promise.race([
+    writePromise,
+    new Promise<never>((_, reject) => {
+      setTimeout(() => {
+        reject({
+          code: 'resource-exhausted',
+          message: 'Firestore write timed out in quota backoff',
+        });
+      }, 6000);
+    }),
+  ]);
 }
 
 export function handleFirestoreError(
@@ -643,7 +661,9 @@ export async function saveUserProgressToCloud(
     };
   }
 
-  if (!options?.bypassCooldown && !options?.fetchFromServer && isQuotaCooldownActive()) {
+  if (options?.bypassCooldown) {
+    await enableNetwork(db).catch(() => {});
+  } else if (!options?.fetchFromServer && isQuotaCooldownActive()) {
     return {
       syncedToServer: false,
       reason: 'quota-exceeded',
@@ -684,7 +704,6 @@ export async function saveUserProgressToCloud(
 
   let finalQuestionsMap = progressMap;
   let finalTicketsMap = ticketRecords;
-  let wroteProgressDoc = false;
   let hasLocalUnsynced = false;
 
   if (!snap.exists()) {
@@ -703,19 +722,20 @@ export async function saveUserProgressToCloud(
         };
       }
       try {
-        await setDoc(docRef, {
-          userId: user.uid,
-          displayName,
-          questionsProgress: initialSanitizedQ,
-          ticketsProgress: initialSanitizedT,
-          solvedCount: initialStats.boundedSolved,
-          mistakesCount: initialStats.boundedMistakes,
-          passedTicketsCount: initialStats.passedTicketsCount,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await runWriteWithBackoffGuard(
+          setDoc(docRef, {
+            userId: user.uid,
+            displayName,
+            questionsProgress: initialSanitizedQ,
+            ticketsProgress: initialSanitizedT,
+            solvedCount: initialStats.boundedSolved,
+            mistakesCount: initialStats.boundedMistakes,
+            passedTicketsCount: initialStats.passedTicketsCount,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
         clearQuotaCooldown();
-        wroteProgressDoc = true;
       } catch (error) {
         if (isQuotaExceededError(error)) {
           markQuotaExceeded();
@@ -778,17 +798,18 @@ export async function saveUserProgressToCloud(
           };
         }
         try {
-          await updateDoc(docRef, {
-            displayName,
-            questionsProgress: sanitizedMergedQ,
-            ticketsProgress: sanitizedMergedT,
-            solvedCount: mergedStats.boundedSolved,
-            mistakesCount: mergedStats.boundedMistakes,
-            passedTicketsCount: mergedStats.passedTicketsCount,
-            updatedAt: serverTimestamp(),
-          });
+          await runWriteWithBackoffGuard(
+            updateDoc(docRef, {
+              displayName,
+              questionsProgress: sanitizedMergedQ,
+              ticketsProgress: sanitizedMergedT,
+              solvedCount: mergedStats.boundedSolved,
+              mistakesCount: mergedStats.boundedMistakes,
+              passedTicketsCount: mergedStats.passedTicketsCount,
+              updatedAt: serverTimestamp(),
+            })
+          );
           clearQuotaCooldown();
-          wroteProgressDoc = true;
         } catch (error) {
           if (isQuotaExceededError(error)) {
             markQuotaExceeded();

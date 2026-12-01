@@ -306,7 +306,7 @@ export default function App() {
               : res.mergedTickets
           );
           if (res.syncedToServer) {
-            hasPendingCloudWriteRef.current = Boolean(res.hasLocalUnsynced);
+            hasPendingCloudWriteRef.current = false;
             setSyncErrorReason(null);
             setSyncStatus('synced');
             setLastSyncedAt(Date.now());

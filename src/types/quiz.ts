@@ -21,6 +21,7 @@ export interface QuestionItem {
   sourceRef: string; // e.g. 'Лекция 1, стр. 2' or 'ПУЭ, п. 1.2.19'
   explanation: string;
   hasWarning?: boolean;
+  isAiGenerated?: boolean;
   unreliableBadge?: string; // e.g. 'Недостоверный ответ', 'Нет достоверного ответа', or 'Нюанс'
   unreliableNote?: string; // Detailed explanation why answer is unverified/missing in textbook
   figure?: string; // e.g. '/assets/figures/fig_7_1.png' or '/assets/test3/img_obj16.png'

@@ -22,6 +22,7 @@ import {
   X,
   MessageSquare,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -38,6 +39,7 @@ import {
   formatQuestionNumber,
   getQuestionsBySection,
   generateRandomTestAcrossSections,
+  isQuestionAiGenerated,
   isQuestionNotInLecture,
 } from './data/questions';
 import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from './data/sections';
@@ -819,6 +821,25 @@ export default function App() {
       ticketId: Math.min(25, nextTestId),
       shuffleOptions: shuffleOptionsInTest,
       timeLimitSec: timeMinutes * 60,
+    });
+  };
+
+  const test3NonAiQuestions = useMemo(
+    () => TEST3_QUESTIONS.filter((q) => !isQuestionAiGenerated(q)),
+    []
+  );
+
+  const startTest3NonAiQuestionsSession = (shuffled = shuffleSectionsInTest) => {
+    const orderedQuestions = shuffled
+      ? [...test3NonAiQuestions].sort(() => Math.random() - 0.5)
+      : test3NonAiQuestions;
+
+    setActiveSession({
+      mode: 'marathon',
+      title: `Только вопросы без ИИ (${orderedQuestions.length} вопр.)`,
+      subtitle: 'Исходный костяк Теста 3 без вопросов, сгенерированных ИИ',
+      initialQuestions: orderedQuestions,
+      shuffleOptions: shuffleOptionsInTest,
     });
   };
 
@@ -1690,6 +1711,19 @@ export default function App() {
                         : 'Начать Тест 3 (10 вопросов · 15 минут)'}
                     </span>
                   </button>
+
+                  {selectedTestPart === 3 && (
+                    <button
+                      type="button"
+                      onClick={() => startTest3NonAiQuestionsSession()}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl text-sm sm:text-base font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      <span>
+                        Прорешать только вопросы без ИИ ({test3NonAiQuestions.length})
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1931,6 +1965,12 @@ export default function App() {
                               · Раздел {displaySecId} ({sec?.shortTag}) ·
                             </span>
                             <span>{q.sourceRef}</span>
+                            {isQuestionAiGenerated(q) && (
+                              <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1">
+                                <Sparkles className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+                                <span>Сгенерировано с ИИ</span>
+                              </span>
+                            )}
                             {q.unreliableBadge && (
                               <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
                                 <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
@@ -2130,6 +2170,12 @@ export default function App() {
                               · Раздел {displaySecId} ({sec?.shortTag}) ·
                             </span>
                             <span>{q.sourceRef}</span>
+                            {isQuestionAiGenerated(q) && (
+                              <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1">
+                                <Sparkles className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+                                <span>Сгенерировано с ИИ</span>
+                              </span>
+                            )}
                             {q.unreliableBadge && (
                               <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
                                 <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
@@ -2427,7 +2473,11 @@ export default function App() {
                 </div>
 
                 {/* Card 5: Questions Not from Lectures / Unverified */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4 md:col-span-2">
+                <div
+                  className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4 ${
+                    selectedTestPart === 2 ? 'md:col-span-2' : ''
+                  }`}
+                >
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold text-sm">
                       <AlertTriangle className="w-4 h-4" />
@@ -2458,6 +2508,31 @@ export default function App() {
                     Тренировать вопросы не из лекций ({partQuestions.filter(isQuestionNotInLecture).length} вопросов)
                   </button>
                 </div>
+
+                {/* Card 6: Core Non-AI Questions (Test 3 only) */}
+                {selectedTestPart === 3 && (
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold text-sm">
+                        <BookOpen className="w-4 h-4" />
+                        <span>Исходный костяк</span>
+                      </div>
+                      <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                        Только вопросы без ИИ ({test3NonAiQuestions.length} вопр.)
+                      </h2>
+                      <p className="text-sm text-slate-600 dark:text-slate-400">
+                        Только 75 исходных вопросов базы без заданий, сгенерированных ИИ — удобно для быстрой отработки основного костяка.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => startTest3NonAiQuestionsSession(false)}
+                      className="w-full py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
+                    >
+                      Прорешать вопросы без ИИ ({test3NonAiQuestions.length} вопросов)
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

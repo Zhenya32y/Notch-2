@@ -9,10 +9,15 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Sparkles,
 } from 'lucide-react';
 import { QuestionItem, UserQuestionProgress } from '../types/quiz';
 import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from '../data/sections';
-import { formatQuestionNumber, isQuestionNotInLecture } from '../data/questions';
+import {
+  formatQuestionNumber,
+  isQuestionAiGenerated,
+  isQuestionNotInLecture,
+} from '../data/questions';
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -256,6 +261,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       </span>
                       <span>·</span>
                       <span>{q.sourceRef}</span>
+                      {isQuestionAiGenerated(q) && (
+                        <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1">
+                          <Sparkles className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+                          <span>Сгенерировано с ИИ</span>
+                        </span>
+                      )}
                       {q.unreliableBadge ? (
                         <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400" />

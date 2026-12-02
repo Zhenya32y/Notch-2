@@ -25,6 +25,7 @@ import {
   checkAnswerCorrectness,
   formatQuestionNumber,
   getPenaltyQuestions,
+  isQuestionAiGenerated,
   isQuestionNotInLecture,
 } from '../data/questions';
 
@@ -820,6 +821,12 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
               Вопрос {formatQuestionNumber(currentQuestion)}
             </span>
+            {isQuestionAiGenerated(currentQuestion) && (
+              <span className="ml-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+                <span>Сгенерировано с ИИ</span>
+              </span>
+            )}
             {currentQuestion.unreliableBadge && (!isExamMode || currentAnswerState?.submitted) && (
               <span className="ml-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />

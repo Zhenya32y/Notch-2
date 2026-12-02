@@ -529,3 +529,29 @@ export function isQuestionNotInLecture(question: QuestionItem): boolean {
     Boolean(question.hasWarning)
   );
 }
+
+const AI_GENERATED_TEST3_RANGES: Array<[number, number]> = [
+  [1, 8],
+  [16, 17],
+  [22, 25],
+  [27, 31],
+  [34, 37],
+  [51, 96],
+  [103, 109],
+  [111, 121],
+  [130, 154],
+  [168, 176],
+  [190, 215],
+  [218, 229],
+];
+
+export const AI_GENERATED_TEST3_IDS: Set<string> = new Set(
+  AI_GENERATED_TEST3_RANGES.flatMap(([start, end]) =>
+    Array.from({ length: end - start + 1 }, (_, i) => `t3_${start + i}`)
+  )
+);
+
+export function isQuestionAiGenerated(question: QuestionItem): boolean {
+  return Boolean(question.isAiGenerated) || AI_GENERATED_TEST3_IDS.has(question.id);
+}
+

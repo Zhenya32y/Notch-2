@@ -11,8 +11,8 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { QuestionItem, UserQuestionProgress } from '../types/quiz';
-import { SECTIONS } from '../data/sections';
-import { isQuestionNotInLecture } from '../data/questions';
+import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from '../data/sections';
+import { formatQuestionNumber, isQuestionNotInLecture } from '../data/questions';
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -80,10 +80,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       }
       if (!q) return true;
 
+      if (formatQuestionNumber(item).toLowerCase().includes(q)) return true;
       if (item.id.toLowerCase().includes(q)) return true;
       if (item.text.toLowerCase().includes(q)) return true;
       if (item.explanation.toLowerCase().includes(q)) return true;
       if (item.sourceRef.toLowerCase().includes(q)) return true;
+      if (item.correctAnswers.some((ca) => ca.toLowerCase().includes(q))) return true;
       if (item.options.some((opt) => opt.text.toLowerCase().includes(q))) {
         return true;
       }
@@ -130,7 +132,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Поиск по всем 417 вопросам: введите слово, номер (например 14.3), термин или формулу..."
+                placeholder={`Поиск по всем ${questions.length} вопросам: введите слово, номер (14.3 или 8.12), термин или ответ...`}
                 className="w-full pl-10 pr-9 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
               />
               {query && (
@@ -162,12 +164,21 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                 onChange={(e) => setSelectedSectionId(Number(e.target.value))}
                 className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 max-w-xs truncate"
               >
-                <option value={0}>Все 26 разделов ({questions.length} вопр.)</option>
-                {SECTIONS.map((sec) => (
-                  <option key={sec.id} value={sec.id}>
-                    {sec.id}. {sec.shortTag} ({sec.questionCount})
-                  </option>
-                ))}
+                <option value={0}>Все разделы Теста 2 и 3 ({questions.length} вопр.)</option>
+                <optgroup label="Тест 2 (26 разделов)">
+                  {SECTIONS.map((sec) => (
+                    <option key={sec.id} value={sec.id}>
+                      Т2 · {sec.id}. {sec.shortTag} ({sec.questionCount})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Тест 3 (10 разделов)">
+                  {TEST3_SECTIONS.map((sec) => (
+                    <option key={sec.id} value={sec.id}>
+                      Т3 · {sec.id - 100}. {sec.shortTag} ({sec.questionCount})
+                    </option>
+                  ))}
+                </optgroup>
               </select>
 
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer select-none">
@@ -223,8 +234,10 @@ export const SearchModal: React.FC<SearchModalProps> = ({
             </div>
           ) : (
             displayedResults.map((q) => {
-              const sec = SECTIONS.find((s) => s.id === q.sectionId);
+              const sec = ALL_SECTIONS.find((s) => s.id === q.sectionId);
               const isBookmarked = Boolean(progressMap[q.id]?.bookmarked);
+              const isTest3 = q.testPart === 3 || q.id.startsWith('t3_');
+              const displaySecId = q.sectionId > 100 ? q.sectionId - 100 : q.sectionId;
 
               return (
                 <div
@@ -235,10 +248,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
-                        Вопрос {q.id}
+                        Вопрос {formatQuestionNumber(q)}
                       </span>
                       <span>·</span>
-                      <span>Раздел {q.sectionId} ({sec?.shortTag})</span>
+                      <span>
+                        {isTest3 ? 'Т3 · ' : 'Т2 · '}Раздел {displaySecId} ({sec?.shortTag})
+                      </span>
                       <span>·</span>
                       <span>{q.sourceRef}</span>
                       {q.unreliableBadge ? (
@@ -297,14 +312,37 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                     <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 flex justify-center">
                       <img
                         src={q.figure}
-                        alt={q.figureCaption || `Схема к вопросу ${q.id}`}
+                        alt={
+                          q.figureCaption ||
+                          `Схема к вопросу ${formatQuestionNumber(q)}`
+                        }
                         className="max-h-48 w-auto object-contain bg-white p-1.5 rounded"
                       />
                     </div>
                   )}
 
                   {/* Options with Correct Answer Highlighted */}
-                  {q.type === 'matching' ? (
+                  {q.type === 'input' ? (
+                    <div className="px-3 py-2.5 rounded-lg border bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 text-xs sm:text-sm space-y-1">
+                      <div className="flex items-center justify-between gap-2 font-medium text-slate-900 dark:text-slate-100">
+                        <span>
+                          <span className="text-slate-500 dark:text-slate-400 mr-1.5">
+                            Ответ:
+                          </span>
+                          <strong>{q.correctAnswers[0]}</strong>
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Ввод текста
+                        </span>
+                      </div>
+                      {q.correctAnswers.length > 1 && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Также засчитываются: {q.correctAnswers.slice(1).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  ) : q.type === 'matching' ? (
                     <div className="space-y-1.5 text-xs sm:text-sm">
                       {q.options.map((opt) => {
                         const matchPair = q.correctAnswers.find((ca) =>

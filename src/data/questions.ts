@@ -2,17 +2,44 @@ import { QuestionItem } from '../types/quiz';
 import { QUESTIONS_PART_1 } from './questionsPart1';
 import { QUESTIONS_PART_2 } from './questionsPart2';
 import { QUESTIONS_PART_3 } from './questionsPart3';
-import { SECTIONS } from './sections';
+import { QUESTIONS_TEST3_PART_1 } from './questionsTest3Part1';
+import { QUESTIONS_TEST3_PART_2 } from './questionsTest3Part2';
+import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from './sections';
 
-export const ALL_QUESTIONS: QuestionItem[] = [
+export const TEST2_QUESTIONS: QuestionItem[] = [
   ...QUESTIONS_PART_1,
   ...QUESTIONS_PART_2,
   ...QUESTIONS_PART_3,
 ];
 
+export const TEST3_QUESTIONS: QuestionItem[] = [
+  ...QUESTIONS_TEST3_PART_1,
+  ...QUESTIONS_TEST3_PART_2,
+];
+
+export const ALL_QUESTIONS: QuestionItem[] = [
+  ...TEST2_QUESTIONS,
+  ...TEST3_QUESTIONS,
+];
+
 export const QUESTIONS_BY_ID: Record<string, QuestionItem> = Object.fromEntries(
   ALL_QUESTIONS.map((q) => [q.id, q])
 );
+
+export function formatQuestionNumber(
+  question: Pick<QuestionItem, 'id' | 'sectionId' | 'numberInSection' | 'testPart'>
+): string {
+  if (
+    question.testPart === 3 ||
+    question.id.startsWith('t3_') ||
+    question.sectionId > 100
+  ) {
+    const displaySec =
+      question.sectionId > 100 ? question.sectionId - 100 : question.sectionId;
+    return `${displaySec}.${question.numberInSection}`;
+  }
+  return question.id;
+}
 
 export interface ExamTicket {
   id: number;
@@ -31,14 +58,14 @@ function buildExamTickets(): ExamTicket[] {
   const totalTickets = 21;
   const ticketsPools: QuestionItem[][] = Array.from({ length: totalTickets }, () => []);
 
-  // Distribute questions round-robin across tickets so each ticket gets a balanced mix of sections 1..26
-  ALL_QUESTIONS.forEach((q, idx) => {
+  // Distribute Test 2 questions round-robin across tickets so each ticket gets a balanced mix of sections 1..26
+  TEST2_QUESTIONS.forEach((q, idx) => {
     const ticketIndex = idx % totalTickets;
     ticketsPools[ticketIndex].push(q);
   });
 
   // Ensure every ticket has exactly 20 questions (Ticket 1..18 have 20, Tickets 19..21 have 19 -> top up with high-value multi/figure questions)
-  const figureOrMultiQuestions = ALL_QUESTIONS.filter(
+  const figureOrMultiQuestions = TEST2_QUESTIONS.filter(
     (q) => q.figure || q.type === 'multiple' || q.type === 'order' || q.hasWarning
   );
 
@@ -80,17 +107,19 @@ export function getQuestionsBySection(sectionId: number): QuestionItem[] {
 }
 
 /**
- * Generates a test consisting of random questions from each of the 26 sections.
+ * Generates a test consisting of random questions from each section of the selected test part.
  */
 export function generateRandomTestAcrossSections(options?: {
+  testPart?: 2 | 3;
   questionsPerSection?: number;
   shuffleOrder?: boolean;
   prioritizeUnlearnedIds?: Set<string>;
 }): QuestionItem[] {
   const perSection = options?.questionsPerSection ?? 1;
+  const targetSections = options?.testPart === 3 ? TEST3_SECTIONS : SECTIONS;
   const selected: QuestionItem[] = [];
 
-  for (const sec of SECTIONS) {
+  for (const sec of targetSections) {
     const secPool = getQuestionsBySection(sec.id);
     if (secPool.length === 0) continue;
 
@@ -140,8 +169,10 @@ export function getPenaltyQuestions(
     return sameSection.slice(0, count);
   }
 
+  const targetPart = sectionId >= 100 ? 3 : 2;
   const nearbySections = ALL_QUESTIONS.filter(
     (q) =>
+      (q.testPart ?? 2) === targetPart &&
       Math.abs(q.sectionId - sectionId) <= 2 &&
       q.sectionId !== sectionId &&
       !excludeIds.has(q.id)
@@ -149,10 +180,30 @@ export function getPenaltyQuestions(
   return [...sameSection, ...nearbySections].slice(0, count);
 }
 
+export function normalizeInputAnswer(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[«»"'`.,;:!?()]/g, ' ')
+    .replace(/[-–—]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^цифра\s+/, '');
+}
+
 export function checkAnswerCorrectness(
   question: QuestionItem,
   userAnswers: string[]
 ): boolean {
+  if (question.type === 'input') {
+    const rawUser = userAnswers[0] ?? '';
+    const normUser = normalizeInputAnswer(rawUser);
+    if (!normUser) return false;
+    return question.correctAnswers.some(
+      (accepted) => normalizeInputAnswer(accepted) === normUser
+    );
+  }
+
   if (question.type === 'order') {
     if (userAnswers.length !== question.correctAnswers.length) return false;
     return question.correctAnswers.every((ans, idx) => userAnswers[idx] === ans);
@@ -222,6 +273,16 @@ const SECTION_MEMORY_RULES: Record<number, string> = {
   24: 'Нагрузочные потери квадратично зависят от тока (ΔP ~ I² ~ (P² + Q²)/U²): повышение напряжения U, повышение cos φ и выравнивание графика нагрузки (снижение k_ф) радикально снижают нагрузочные потери.',
   25: 'Время наибольших потерь τ всегда меньше числа часов использования максимальной нагрузки T_нб (при неравномерном графике τ < T_нб ≤ 8760 ч). Только при идеально плоском графике (P = const весь год) τ = T_нб = 8760 ч. Потери за год: ΔW = ΔP_макс · τ.',
   26: 'Мероприятия по снижению потерь делятся на: организационные (беззатратные — оптимизация мест размыкания контуров, отключение трансформаторов в малые нагрузки, фазировка) и технические (с капиталовложениями — установка КУ, замена проводов и трансформаторов).',
+  101: 'Габариты ВЛ по ПУЭ: наименьшее расстояние от проводов до земли зависит от класса напряжения (напр., 6 м в ненаселённой местности для ВЛ до 110 кВ, 7 м в населённой). Анкерный участок ограничивается анкерными опорами с глухим креплением проводов.',
+  102: 'Маркировка АС A/B: A — сечение алюминиевой части, B — стального сердечника (мм²). Транспозиция фаз выравнивает индуктивности и ёмкости трёх фаз; расщепление фазы (ВЛ 330 кВ и выше) снижает индуктивное сопротивление x₀ и потери на корону.',
+  103: 'Компактные провода (АСК, АСПТ и др.) имеют трапецеидальные или Z-образные проволоки с заполнением ≈90–96% вместо ≈75% у круглых. Высокотемпературные (ACCR, ACCC, GTACSR, ТПЖ из Al-Zr) работают до 150–210 °C при малом провесе.',
+  104: 'Грозозащитные тросы (С, ГТК, ОКГТ) защищают ВЛ от прямых ударов молнии (угол защиты ≤ 20–30°) и дополнительно используются для ВЧ-связи и оптоволоконной телеметрии (ОКГТ).',
+  105: 'Стеклянные изоляторы (ПС-70 и др.) при повреждении саморазрушаются (осыпается «юбка»), что сразу видно с земли; фарфоровые требуют приборной дефектоскопии; полимерные (ЛК) легче в разы и гидрофобны.',
+  106: 'Промежуточные опоры воспринимают только вертикальные и ветровые нагрузки; анкерные и угловые — дополнительно тяжение проводов (тяжёлая конструкция с натяжными гирляндами).',
+  107: 'Удельная ветровая нагрузка на ВЛ пропорциональна квадрату скорости ветра (q ∝ v²). Пляска проводов (низкочастотные автоколебания большой амплитуды) возникает при одностороннем несимметричном гололёде и боковом ветре.',
+  108: 'Сшитый полиэтилен (СПЭ, XLPE) выдерживает длительную температуру жилы до +90 °C (при КЗ до +250 °C). Броня (Б — две стальные ленты, К — круглые оцинкованные проволоки) выбирается по механическим и растягивающим нагрузкам.',
+  109: 'Концевые муфты разделывают кабель для подключения к РУ/ВЛ (с выравниванием электрического поля); соединительные — сращивают строительные длины (особенно критичен экран/броня в 1-фазных кабелях с транспозицией экранов).',
+  110: 'Схема замещения ЛЭП (П-образная): продольно R + jX, поперечно в начале и конце по (G + jB)/2. Для коротких ЛЭП до 35–110 кВ емкостной проводимостью B и активной проводимостью утечки G часто пренебрегают.',
 };
 
 export function analyzeMistake(
@@ -229,15 +290,49 @@ export function analyzeMistake(
   userAnswers: string[]
 ): MistakeDiagnosticReport {
   const isCorrect = checkAnswerCorrectness(question, userAnswers);
-  const sectionObj = SECTIONS.find((s) => s.id === question.sectionId);
+  const sectionObj = ALL_SECTIONS.find((s) => s.id === question.sectionId);
+  const displaySecId =
+    sectionObj && sectionObj.id > 100 ? sectionObj.id - 100 : question.sectionId;
   const sectionTitle = sectionObj
-    ? `Раздел ${sectionObj.id}. ${sectionObj.title}`
-    : `Раздел ${question.sectionId}`;
+    ? `Раздел ${displaySecId}. ${sectionObj.title}`
+    : `Раздел ${displaySecId}`;
   const memoryRule =
     SECTION_MEMORY_RULES[question.sectionId] ||
-    'Внимательно сверяйте формулировку вопроса с определениями конспекта лекций и нормами ПУЭ/ГОСТ.';
+    'Внимательно сверяйте формулировку вопроса с учебником, конспектами лекций и нормами ПУЭ/ГОСТ.';
 
   const optionDiagnostics: OptionDiagnostic[] = [];
+
+  if (question.type === 'input') {
+    const rawInput = (userAnswers[0] || '').trim();
+    const primaryAnswer = question.correctAnswers[0] || '';
+    const extraAliases = question.correctAnswers.slice(1);
+    optionDiagnostics.push({
+      optionId: 'Ввод',
+      optionText: rawInput ? `Ваш ответ: «${rawInput}»` : 'Ответ не введён',
+      kind: isCorrect ? 'correct_selected' : 'wrong_selected',
+      expectedOptionText: primaryAnswer,
+      note: isCorrect
+        ? 'Введённый ответ полностью совпадает с эталонным значением.'
+        : `Правильный ответ: «${primaryAnswer}»${
+            extraAliases.length > 0
+              ? ` (допустимые варианты: ${extraAliases.join(', ')})`
+              : ''
+          }.`,
+    });
+
+    return {
+      isCorrect,
+      headline: isCorrect
+        ? 'Точный ответ засчитан!'
+        : `Неточный или неверный ответ: «${rawInput || 'пусто'}»`,
+      summaryReason: isCorrect
+        ? `Ваш ответ соответствует правильному значению («${primaryAnswer}»).`
+        : `Вы ввели «${rawInput || 'не заполнено'}», а верный ответ — «${primaryAnswer}».`,
+      optionDiagnostics,
+      memoryRule,
+      sectionTitle,
+    };
+  }
 
   if (question.type === 'order') {
     question.correctAnswers.forEach((expectedId, index) => {
@@ -413,7 +508,7 @@ export function analyzeMistake(
         parts.push(`не отмечено верных вариантов: ${missedCorrectCount}`);
       }
       headline = `Неполный или ошибочный набор ответов (${parts.join(', ')})`;
-      summaryReason = `Для зачёта вопроса № ${question.id} требовалось выбрать комбинацию [${question.correctAnswers.join(', ')}] (всего ${question.correctAnswers.length} вар.), а вы указали [${userAnswers.join(', ') || 'ничего'}].`;
+      summaryReason = `Для зачёта вопроса № ${formatQuestionNumber(question)} требовалось выбрать комбинацию [${question.correctAnswers.join(', ')}] (всего ${question.correctAnswers.length} вар.), а вы указали [${userAnswers.join(', ') || 'ничего'}].`;
     }
   }
 

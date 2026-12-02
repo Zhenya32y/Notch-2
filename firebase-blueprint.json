@@ -2,7 +2,7 @@
   "entities": {
     "UserProgress": {
       "title": "UserProgress",
-      "description": "Stores a user's synchronized learning progress across all 417 questions and 21 exam tickets without storing PII.",
+      "description": "Stores a user's synchronized learning progress across all 651 questions (Test 2 + Test 3) and 21 exam tickets without storing PII.",
       "type": "object",
       "properties": {
         "userId": {
@@ -28,11 +28,11 @@
         },
         "solvedCount": {
           "type": "integer",
-          "description": "Total number of questions solved or mastered (0 to 500)."
+          "description": "Total number of questions solved or mastered (0 to 1000)."
         },
         "mistakesCount": {
           "type": "integer",
-          "description": "Total number of active mistake questions (0 to 500)."
+          "description": "Total number of active mistake questions (0 to 1000)."
         },
         "passedTicketsCount": {
           "type": "integer",
@@ -94,15 +94,15 @@
         },
         "solvedCount": {
           "type": "integer",
-          "description": "Total number of solved/mastered questions (0 to 500)."
+          "description": "Total number of solved/mastered questions (0 to 1000)."
         },
         "mistakesCount": {
           "type": "integer",
-          "description": "Total number of active mistake questions (0 to 500)."
+          "description": "Total number of active mistake questions (0 to 1000)."
         },
         "bookmarkedCount": {
           "type": "integer",
-          "description": "Total number of bookmarked questions (0 to 500)."
+          "description": "Total number of bookmarked questions (0 to 1000)."
         },
         "createdAt": {
           "type": "string",

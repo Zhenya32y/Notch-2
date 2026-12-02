@@ -28,3 +28,19 @@ export const SECTIONS: SectionInfo[] = [
   { id: 25, title: 'Понятия «время наибольших потерь» и «число часов использования наибольшей нагрузки»', questionCount: 16, shortTag: 'Величины τ и Tнб' },
   { id: 26, title: 'Мероприятия по снижению потерь электроэнергии', questionCount: 12, shortTag: 'Снижение потерь' },
 ];
+
+export const TEST3_SECTIONS: SectionInfo[] = [
+  { id: 101, testPart: 3, title: 'Основы воздушных линий: устройство, пролёты и габариты', questionCount: 17, shortTag: 'Основы ВЛ и габариты' },
+  { id: 102, testPart: 3, title: 'Провода ВЛ: маркировка, расщепление и транспозиция фаз', questionCount: 20, shortTag: 'Провода АС, СИП, транспозиция' },
+  { id: 103, testPart: 3, title: 'Компактные и высокотемпературные провода', questionCount: 40, shortTag: 'Компактные и ВТ-провода' },
+  { id: 104, testPart: 3, title: 'Грозозащитные тросы', questionCount: 8, shortTag: 'Грозозащитные тросы' },
+  { id: 105, testPart: 3, title: 'Изоляторы, подвески и линейная арматура', questionCount: 24, shortTag: 'Изоляторы и арматура' },
+  { id: 106, testPart: 3, title: 'Опоры ВЛ и фундаменты', questionCount: 27, shortTag: 'Опоры и фундаменты' },
+  { id: 107, testPart: 3, title: 'Климатические воздействия и колебания проводов', questionCount: 18, shortTag: 'Климат, гололёд и вибрация' },
+  { id: 108, testPart: 3, title: 'Кабели: конструкция, маркировка и распознавание элементов', questionCount: 61, shortTag: 'Кабели и распознавание' },
+  { id: 109, testPart: 3, title: 'Кабельная арматура и тепловой режим КЛ', questionCount: 8, shortTag: 'Арматура и тепловой режим КЛ' },
+  { id: 110, testPart: 3, title: 'Электрические параметры линий, схемы замещения и трансформаторы', questionCount: 11, shortTag: 'Параметры ЛЭП и схемы' },
+];
+
+export const ALL_SECTIONS: SectionInfo[] = [...SECTIONS, ...TEST3_SECTIONS];
+

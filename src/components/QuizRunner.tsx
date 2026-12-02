@@ -23,6 +23,7 @@ import { QuestionItem, UserQuestionProgress } from '../types/quiz';
 import {
   analyzeMistake,
   checkAnswerCorrectness,
+  formatQuestionNumber,
   getPenaltyQuestions,
   isQuestionNotInLecture,
 } from '../data/questions';
@@ -239,12 +240,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const submitCurrentAnswer = useCallback(
     (selectionToSubmit: string[]) => {
       if (!currentQuestion || currentAnswerState?.submitted || examCompleted) return;
-      if (selectionToSubmit.length === 0) return;
-      if (
-        (currentQuestion.type === 'order' || currentQuestion.type === 'matching') &&
-        selectionToSubmit.length < currentQuestion.options.length
-      ) {
-        return;
+      if (currentQuestion.type === 'input') {
+        if (!(selectionToSubmit[0] || '').trim()) return;
+      } else {
+        if (selectionToSubmit.length === 0) return;
+        if (
+          (currentQuestion.type === 'order' || currentQuestion.type === 'matching') &&
+          selectionToSubmit.length < currentQuestion.options.length
+        ) {
+          return;
+        }
       }
 
       const isCorrect = checkAnswerCorrectness(currentQuestion, selectionToSubmit);
@@ -697,7 +702,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               <button
                 key={`${q.id}-${idx}`}
                 onClick={() => setCurrentIndex(idx)}
-                title={`Вопрос ${idx + 1} (№ ${q.id})${st?.submitted && notInLecture ? ' · Нет в лекции' : ''}`}
+                title={`Вопрос ${idx + 1} (№ ${formatQuestionNumber(q)})${
+                  st?.submitted && notInLecture ? ' · Нет в лекции' : ''
+                }`}
                 className={`relative min-w-[2.25rem] h-8 px-1.5 rounded-md border text-xs font-mono tabular-nums inline-flex items-center justify-center gap-0.5 transition-all cursor-pointer ${btnClasses}`}
               >
                 <span>{isPenaltySlot ? `+${idx - baseCount + 1}` : idx + 1}</span>
@@ -743,7 +750,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                       ? 'Экзамен не сдан'
                       : 'Экзамен успешно сдан!'
                     : examFailedReason
-                    ? 'Время тренировки истекло (25 минут)'
+                    ? `Время тренировки истекло (${Math.round(maxExamTimeSec / 60)} минут)`
                     : session.mode === 'section'
                     ? stats.mistakes === 0
                       ? 'Раздел полностью пройден без единой ошибки!'
@@ -811,7 +818,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pb-3 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
-              Вопрос {currentQuestion.id}
+              Вопрос {formatQuestionNumber(currentQuestion)}
             </span>
             {currentQuestion.unreliableBadge && (!isExamMode || currentAnswerState?.submitted) && (
               <span className="ml-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
@@ -843,7 +850,14 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             {onOpenSupport && (
               <button
                 type="button"
-                onClick={() => onOpenSupport(currentQuestion.id)}
+                onClick={() =>
+                  onOpenSupport(
+                    currentQuestion.testPart === 3 ||
+                      currentQuestion.id.startsWith('t3_')
+                      ? `Тест 3 · ${formatQuestionNumber(currentQuestion)}`
+                      : currentQuestion.id
+                  )
+                }
                 className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors cursor-pointer"
                 title="Сообщить об опечатке, предложить исправление к этому вопросу или написать в поддержку"
               >
@@ -883,7 +897,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   src={currentQuestion.figure}
                   alt={
                     currentQuestion.figureCaption ||
-                    `Схема к вопросу ${currentQuestion.id}`
+                    `Схема к вопросу ${formatQuestionNumber(currentQuestion)}`
                   }
                   className="max-h-72 sm:max-h-80 w-auto object-contain mx-auto cursor-zoom-in"
                   onClick={() =>
@@ -897,7 +911,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               <div className="flex items-center justify-between w-full max-w-lg text-xs text-slate-500 dark:text-slate-400">
                 <span>
                   {currentQuestion.figureCaption ||
-                    `Рисунок к вопросу ${currentQuestion.id}`}
+                    `Рисунок к вопросу ${formatQuestionNumber(currentQuestion)}`}
                 </span>
                 <button
                   type="button"
@@ -1148,6 +1162,42 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               })}
             </div>
           </div>
+        ) : currentQuestion.type === 'input' ? (
+          /* Open-ended short text/number input */
+          <div className="space-y-3">
+            <div className="text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-lg px-3.5 py-2.5">
+              Введите краткий ответ по рисунку или вопросу (цифру, термин или словосочетание). Регистр букв и буква «ё» значения не имеют.
+            </div>
+            <div className="space-y-2.5">
+              <input
+                type="text"
+                value={draftSelection[0] ?? ''}
+                disabled={Boolean(currentAnswerState?.submitted)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDraftSelection(val ? [val] : []);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !currentAnswerState?.submitted) {
+                    const val = (draftSelection[0] || '').trim();
+                    if (val) {
+                      e.preventDefault();
+                      (e.currentTarget as HTMLInputElement).blur();
+                      submitCurrentAnswer([val]);
+                    }
+                  }
+                }}
+                placeholder="Введите ответ..."
+                className={`w-full px-4 py-3 rounded-xl border text-sm sm:text-base transition-colors focus:outline-none ${
+                  currentAnswerState?.submitted
+                    ? currentAnswerState.isCorrect
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-500 text-emerald-900 dark:text-emerald-200 font-semibold'
+                      : 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-500 text-rose-900 dark:text-rose-200 font-semibold'
+                    : 'bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:border-blue-500'
+                }`}
+              />
+            </div>
+          </div>
         ) : (
           /* Single or Multiple Choice Options */
           <div className="grid grid-cols-1 gap-2.5">
@@ -1274,10 +1324,12 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   type="button"
                   onClick={() => submitCurrentAnswer(draftSelection)}
                   disabled={
-                    draftSelection.length === 0 ||
-                    ((currentQuestion.type === 'order' ||
-                      currentQuestion.type === 'matching') &&
-                      draftSelection.length < currentQuestion.options.length)
+                    currentQuestion.type === 'input'
+                      ? !(draftSelection[0] || '').trim()
+                      : draftSelection.length === 0 ||
+                        ((currentQuestion.type === 'order' ||
+                          currentQuestion.type === 'matching') &&
+                          draftSelection.length < currentQuestion.options.length)
                   }
                   className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white transition-colors cursor-pointer"
                 >
@@ -1285,6 +1337,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                     ? `Подтвердить порядок (${draftSelection.length}/${currentQuestion.options.length})`
                     : currentQuestion.type === 'matching'
                     ? `Подтвердить ответ (${draftSelection.length}/${currentQuestion.options.length})`
+                    : currentQuestion.type === 'input'
+                    ? 'Проверить ответ'
                     : `Ответить (${draftSelection.length} выбр.)`}
                 </button>
               )
@@ -1418,7 +1472,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {zoomedFigure.caption || `Схема к вопросу ${currentQuestion.id}`}
+                {zoomedFigure.caption ||
+                  `Схема к вопросу ${formatQuestionNumber(currentQuestion)}`}
               </h3>
               <button
                 onClick={() => setZoomedFigure(null)}

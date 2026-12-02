@@ -66,15 +66,15 @@ service cloud.firestore {
         && data.displayName.size() >= 1
         && data.displayName.size() <= 100
         && data.questionsProgress is map
-        && data.questionsProgress.size() <= 500
+        && data.questionsProgress.size() <= 1000
         && data.ticketsProgress is map
         && data.ticketsProgress.size() <= 30
         && data.solvedCount is int
         && data.solvedCount >= 0
-        && data.solvedCount <= 500
+        && data.solvedCount <= 1000
         && data.mistakesCount is int
         && data.mistakesCount >= 0
-        && data.mistakesCount <= 500
+        && data.mistakesCount <= 1000
         && data.passedTicketsCount is int
         && data.passedTicketsCount >= 0
         && data.passedTicketsCount <= 25
@@ -135,13 +135,13 @@ service cloud.firestore {
         && data.authProvider.size() <= 50
         && data.solvedCount is int
         && data.solvedCount >= 0
-        && data.solvedCount <= 500
+        && data.solvedCount <= 1000
         && data.mistakesCount is int
         && data.mistakesCount >= 0
-        && data.mistakesCount <= 500
+        && data.mistakesCount <= 1000
         && data.bookmarkedCount is int
         && data.bookmarkedCount >= 0
-        && data.bookmarkedCount <= 500
+        && data.bookmarkedCount <= 1000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

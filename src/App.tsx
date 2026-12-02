@@ -31,13 +31,16 @@ import {
 } from './types/quiz';
 import {
   ALL_QUESTIONS,
+  TEST2_QUESTIONS,
+  TEST3_QUESTIONS,
   EXAM_TICKETS,
   QUESTIONS_BY_ID,
+  formatQuestionNumber,
   getQuestionsBySection,
   generateRandomTestAcrossSections,
   isQuestionNotInLecture,
 } from './data/questions';
-import { SECTIONS } from './data/sections';
+import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from './data/sections';
 import {
   QuizRunner,
   QuizSessionConfig,
@@ -726,15 +729,24 @@ export default function App() {
     scheduleCloudSave();
   };
 
-  // Global stats computation
-  const globalStats = useMemo(() => {
+  const partQuestions = useMemo(
+    () => (selectedTestPart === 2 ? TEST2_QUESTIONS : TEST3_QUESTIONS),
+    [selectedTestPart]
+  );
+
+  const partSections = useMemo(
+    () => (selectedTestPart === 2 ? SECTIONS : TEST3_SECTIONS),
+    [selectedTestPart]
+  );
+
+  const partStats = useMemo(() => {
     let seen = 0;
     let correctOrMastered = 0;
     let mastered = 0;
     let mistakes = 0;
     let bookmarked = 0;
 
-    ALL_QUESTIONS.forEach((q) => {
+    partQuestions.forEach((q) => {
       const p = progressMap[q.id];
       if (!p) return;
       if (p.bookmarked) bookmarked++;
@@ -751,7 +763,7 @@ export default function App() {
     ).length;
 
     return {
-      total: ALL_QUESTIONS.length,
+      total: partQuestions.length,
       seen,
       correctOrMastered,
       mastered,
@@ -759,31 +771,35 @@ export default function App() {
       bookmarked,
       passedTickets,
     };
-  }, [progressMap, ticketRecords]);
+  }, [partQuestions, progressMap, ticketRecords]);
 
-  // Lists of mistake & bookmarked questions
-  const mistakeQuestions = useMemo(
-    () => ALL_QUESTIONS.filter((q) => progressMap[q.id]?.status === 'mistake'),
-    [progressMap]
+  // Lists of mistake & bookmarked questions scoped to active test part
+  const partMistakeQuestions = useMemo(
+    () => partQuestions.filter((q) => progressMap[q.id]?.status === 'mistake'),
+    [partQuestions, progressMap]
   );
 
-  const bookmarkedQuestions = useMemo(
-    () => ALL_QUESTIONS.filter((q) => progressMap[q.id]?.bookmarked),
-    [progressMap]
+  const partBookmarkedQuestions = useMemo(
+    () => partQuestions.filter((q) => progressMap[q.id]?.bookmarked),
+    [partQuestions, progressMap]
   );
 
-  // Start a random test with 1 question from each of the 26 sections
-  const startRandomCrossSectionTest = () => {
+  // Start a random test with 1 question from each section of the selected test part
+  const startRandomCrossSectionTest = (part: 2 | 3 = selectedTestPart) => {
+    const targetQuestions = part === 2 ? TEST2_QUESTIONS : TEST3_QUESTIONS;
     const unlearnedSet = new Set<string>(
-      ALL_QUESTIONS.filter(
-        (q) =>
-          !progressMap[q.id] ||
-          progressMap[q.id].status === 'unseen' ||
-          progressMap[q.id].status === 'mistake'
-      ).map((q) => q.id)
+      targetQuestions
+        .filter(
+          (q) =>
+            !progressMap[q.id] ||
+            progressMap[q.id].status === 'unseen' ||
+            progressMap[q.id].status === 'mistake'
+        )
+        .map((q) => q.id)
     );
 
     const qs = generateRandomTestAcrossSections({
+      testPart: part,
       questionsPerSection: 1,
       shuffleOrder: shuffleSectionsInTest,
       prioritizeUnlearnedIds: prioritizeUnlearnedInTest
@@ -792,16 +808,17 @@ export default function App() {
     });
 
     const nextTestId = Object.keys(ticketRecords).length + 1;
+    const timeMinutes = part === 3 ? 15 : 25;
+    const topicsCount = part === 3 ? TEST3_SECTIONS.length : SECTIONS.length;
 
     setActiveSession({
       mode: 'ticket_train',
-      title: `Итоговый тест по всем разделам (${qs.length} вопр.)`,
-      subtitle:
-        'По 1 случайному вопросу из каждого из 26 разделов · Таймер 25 минут · Мгновенная проверка и разбор',
+      title: `Итоговый тест (Тест ${part}) по всем разделам (${qs.length} вопр.)`,
+      subtitle: `По 1 случайному вопросу из каждого из ${topicsCount} разделов · Таймер ${timeMinutes} минут · Мгновенная проверка и разбор`,
       initialQuestions: qs,
       ticketId: Math.min(25, nextTestId),
       shuffleOptions: shuffleOptionsInTest,
-      timeLimitSec: 25 * 60,
+      timeLimitSec: timeMinutes * 60,
     });
   };
 
@@ -886,7 +903,8 @@ export default function App() {
     startQuestionId?: string,
     modeChoice?: 'resume' | 'restart'
   ) => {
-    const sec = SECTIONS.find((s) => s.id === sectionId);
+    const sec = ALL_SECTIONS.find((s) => s.id === sectionId);
+    const displaySecId = sectionId > 100 ? sectionId - 100 : sectionId;
     const allSecQs = getQuestionsBySection(sectionId);
     const filteredQs = onlyUnlearned
       ? allSecQs.filter(
@@ -945,8 +963,12 @@ export default function App() {
 
     setActiveSession({
       mode: 'section',
-      title: `Раздел ${sectionId}. ${sec?.title || ''}`,
-      subtitle: `${finalQs.length} вопр. · Пошаговое заучивание с комментариями по конспекту лекций`,
+      title: `Раздел ${displaySecId}. ${sec?.title || ''}`,
+      subtitle: `${finalQs.length} вопр. · ${
+        sec?.testPart === 3
+          ? 'Тест 3 · Пошаговое заучивание со схемами и разборами'
+          : 'Пошаговое заучивание с комментариями по конспекту лекций'
+      }`,
       initialQuestions: finalQs,
       sectionId,
       shuffleOptions: true,
@@ -965,30 +987,83 @@ export default function App() {
     }
   };
 
-  // Reset all progress
-  const handleResetAllProgress = () => {
+  // Reset progress ONLY for the active test part (Test 2 or Test 3)
+  const handleResetActivePartProgress = () => {
     if (cloudSaveTimerRef.current !== null) {
       window.clearTimeout(cloudSaveTimerRef.current);
       cloudSaveTimerRef.current = null;
     }
     hasPendingCloudWriteRef.current = false;
-    setProgressMap({});
-    setTicketRecords({});
-    setSectionSessionsMap({});
+
+    const partQuestionIds = new Set(
+      (selectedTestPart === 2 ? TEST2_QUESTIONS : TEST3_QUESTIONS).map(
+        (q) => q.id
+      )
+    );
+    const partSectionIds = new Set(
+      (selectedTestPart === 2 ? SECTIONS : TEST3_SECTIONS).map((s) => s.id)
+    );
+
+    const nextProgressMap: Record<string, UserQuestionProgress> = {};
+    Object.entries(progressMapRef.current).forEach(([qId, entry]) => {
+      if (!partQuestionIds.has(qId)) {
+        nextProgressMap[qId] = entry;
+      }
+    });
+
+    const nextSectionSessionsMap: typeof sectionSessionsMap = {};
+    Object.entries(sectionSessionsMap).forEach(([secIdStr, sess]) => {
+      const secId = Number(secIdStr);
+      if (!partSectionIds.has(secId)) {
+        nextSectionSessionsMap[secId] = sess;
+      }
+    });
+
+    const nextTicketRecords: Record<number, TicketAttemptRecord> =
+      selectedTestPart === 2 ? {} : ticketRecordsRef.current;
+
+    setProgressMap(nextProgressMap);
+    setTicketRecords(nextTicketRecords);
+    setSectionSessionsMap(nextSectionSessionsMap);
     setConfirmResetOpen(false);
+
     try {
-      localStorage.removeItem(STORAGE_PROGRESS_KEY);
-      localStorage.removeItem(STORAGE_TICKETS_KEY);
-      localStorage.removeItem(STORAGE_SECTION_SESSIONS_KEY);
+      if (Object.keys(nextProgressMap).length === 0) {
+        localStorage.removeItem(STORAGE_PROGRESS_KEY);
+      } else {
+        localStorage.setItem(
+          STORAGE_PROGRESS_KEY,
+          JSON.stringify(nextProgressMap)
+        );
+      }
+      if (Object.keys(nextTicketRecords).length === 0) {
+        localStorage.removeItem(STORAGE_TICKETS_KEY);
+      } else {
+        localStorage.setItem(
+          STORAGE_TICKETS_KEY,
+          JSON.stringify(nextTicketRecords)
+        );
+      }
+      if (Object.keys(nextSectionSessionsMap).length === 0) {
+        localStorage.removeItem(STORAGE_SECTION_SESSIONS_KEY);
+      } else {
+        localStorage.setItem(
+          STORAGE_SECTION_SESSIONS_KEY,
+          JSON.stringify(nextSectionSessionsMap)
+        );
+      }
     } catch {
       // ignore
     }
+
     if (
       currentUser &&
       currentUser.emailVerified &&
       firebaseLiveUid === currentUser.uid
     ) {
-      saveUserProgressToCloud(currentUser, {}, {}, { forceReplace: true })
+      saveUserProgressToCloud(currentUser, nextProgressMap, nextTicketRecords, {
+        forceReplace: true,
+      })
         .then((res) => {
           if (res.syncedToServer) {
             setSyncErrorReason(null);
@@ -1060,7 +1135,7 @@ export default function App() {
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              {selectedTestPart === 2 ? 'Разделы (26)' : 'Разделы'}
+              {`Разделы (${partSections.length})`}
             </button>
 
             <button
@@ -1075,7 +1150,7 @@ export default function App() {
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Ошибки ({selectedTestPart === 2 ? globalStats.mistakes : 0})
+              Ошибки ({partStats.mistakes})
             </button>
 
             <button
@@ -1090,7 +1165,7 @@ export default function App() {
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Избранное ({selectedTestPart === 2 ? globalStats.bookmarked : 0})
+              Избранное ({partStats.bookmarked})
             </button>
 
             <button
@@ -1105,7 +1180,7 @@ export default function App() {
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              {selectedTestPart === 2 ? 'Марафон 417' : 'Марафон'}
+              {`Марафон ${partQuestions.length}`}
             </button>
           </nav>
 
@@ -1145,16 +1220,10 @@ export default function App() {
           {(
             [
               ['test', `Тест ${selectedTestPart}`],
-              ['sections', 'Разделы'],
-              [
-                'mistakes',
-                `Ошибки (${selectedTestPart === 2 ? globalStats.mistakes : 0})`,
-              ],
-              [
-                'bookmarks',
-                `Избранное (${selectedTestPart === 2 ? globalStats.bookmarked : 0})`,
-              ],
-              ['marathon', 'Марафон'],
+              ['sections', `Разделы (${partSections.length})`],
+              ['mistakes', `Ошибки (${partStats.mistakes})`],
+              ['bookmarks', `Избранное (${partStats.bookmarked})`],
+              ['marathon', `Марафон ${partQuestions.length}`],
             ] as const
           ).map(([tabKey, label]) => (
             <button
@@ -1240,6 +1309,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setActiveSession(null);
+                    setConfirmResetOpen(false);
                     setSelectedTestPart(2);
                   }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
@@ -1254,6 +1324,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setActiveSession(null);
+                    setConfirmResetOpen(false);
                     setSelectedTestPart(3);
                   }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
@@ -1266,68 +1337,62 @@ export default function App() {
                 </button>
               </div>
 
-              {selectedTestPart === 2 ? (
-                <div className="space-y-1.5 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      Прогресс изучения (Тест 2):
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      Освоено вопросов:{' '}
-                      <strong className="text-emerald-600 dark:text-emerald-400">
-                        {globalStats.correctOrMastered}
-                      </strong>{' '}
-                      / {globalStats.total} (
-                      {Math.round(
-                        (globalStats.correctOrMastered / globalStats.total) * 100
-                      )}
-                      %)
-                    </span>
-                    <span>·</span>
-                    <span className="font-mono tabular-nums">
-                      Ошибок:{' '}
-                      <strong className="text-rose-600 dark:text-rose-400">
-                        {globalStats.mistakes}
-                      </strong>
-                    </span>
-                    <span>·</span>
-                    <span className="font-mono tabular-nums">
-                      В избранном:{' '}
-                      <strong className="text-amber-600 dark:text-amber-400">
-                        {globalStats.bookmarked}
-                      </strong>
-                    </span>
-                  </div>
+              <div className="space-y-1.5 flex-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    Прогресс изучения (Тест {selectedTestPart}):
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    Освоено вопросов:{' '}
+                    <strong className="text-emerald-600 dark:text-emerald-400">
+                      {partStats.correctOrMastered}
+                    </strong>{' '}
+                    / {partStats.total} (
+                    {partStats.total > 0
+                      ? Math.round((partStats.correctOrMastered / partStats.total) * 100)
+                      : 0}
+                    %)
+                  </span>
+                  <span>·</span>
+                  <span className="font-mono tabular-nums">
+                    Ошибок:{' '}
+                    <strong className="text-rose-600 dark:text-rose-400">
+                      {partStats.mistakes}
+                    </strong>
+                  </span>
+                  <span>·</span>
+                  <span className="font-mono tabular-nums">
+                    В избранном:{' '}
+                    <strong className="text-amber-600 dark:text-amber-400">
+                      {partStats.bookmarked}
+                    </strong>
+                  </span>
+                </div>
 
-                  {/* Progress Bar */}
-                  <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-                    <div
-                      className="bg-emerald-500 h-full transition-all duration-300"
-                      style={{
-                        width: `${(globalStats.correctOrMastered / globalStats.total) * 100}%`,
-                      }}
-                    />
-                    <div
-                      className="bg-rose-500 h-full transition-all duration-300"
-                      style={{
-                        width: `${(globalStats.mistakes / globalStats.total) * 100}%`,
-                      }}
-                    />
-                  </div>
+                {/* Progress Bar */}
+                <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                  <div
+                    className="bg-emerald-500 h-full transition-all duration-300"
+                    style={{
+                      width: `${
+                        partStats.total > 0
+                          ? (partStats.correctOrMastered / partStats.total) * 100
+                          : 0
+                      }%`,
+                    }}
+                  />
+                  <div
+                    className="bg-rose-500 h-full transition-all duration-300"
+                    style={{
+                      width: `${
+                        partStats.total > 0
+                          ? (partStats.mistakes / partStats.total) * 100
+                          : 0
+                      }%`,
+                    }}
+                  />
                 </div>
-              ) : (
-                <div className="space-y-1.5 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      Прогресс изучения (Тест 3):
-                    </span>
-                    <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">
-                      3 раздел в разработке · вопросы скоро появятся
-                    </span>
-                  </div>
-                  <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex" />
-                </div>
-              )}
+              </div>
             </div>
 
             {/* Right Workspace Controls */}
@@ -1336,7 +1401,7 @@ export default function App() {
                 type="button"
                 onClick={() => setSearchModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
-                title="Быстрый поиск по всем 417 вопросам (Ctrl + K)"
+                title={`Быстрый поиск по всем ${ALL_QUESTIONS.length} вопросам (Ctrl + K)`}
               >
                 <Search className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 <span>Поиск по вопросам</span>
@@ -1365,21 +1430,21 @@ export default function App() {
                 </button>
               )}
 
-              {selectedTestPart === 2 && globalStats.mistakes > 0 && (
+              {partStats.mistakes > 0 && (
                 <button
                   type="button"
                   onClick={() =>
                     setActiveSession({
                       mode: 'mistakes',
-                      title: 'Работа над ошибками',
-                      subtitle: `Вопросов, в которых была допущена ошибка: ${mistakeQuestions.length}`,
-                      initialQuestions: mistakeQuestions,
+                      title: `Работа над ошибками (Тест ${selectedTestPart})`,
+                      subtitle: `Вопросов, в которых была допущена ошибка: ${partMistakeQuestions.length}`,
+                      initialQuestions: partMistakeQuestions,
                     })
                   }
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
                 >
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>Исправить ошибки ({globalStats.mistakes})</span>
+                  <span>Исправить ошибки ({partStats.mistakes})</span>
                 </button>
               )}
 
@@ -1402,37 +1467,36 @@ export default function App() {
                 )}
               </button>
 
-              {selectedTestPart === 2 &&
-                (!confirmResetOpen ? (
+              {!confirmResetOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                  title={`Сбросить прогресс (Тест ${selectedTestPart})`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2.5 py-1 text-xs">
+                  <span className="text-rose-800 dark:text-rose-200 font-medium">
+                    Сбросить Тест {selectedTestPart}?
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setConfirmResetOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
-                    title="Сбросить статистику обучения"
+                    onClick={handleResetActivePartProgress}
+                    className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    Да
                   </button>
-                ) : (
-                  <div className="inline-flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2.5 py-1 text-xs">
-                    <span className="text-rose-800 dark:text-rose-200 font-medium">
-                      Сбросить прогресс?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleResetAllProgress}
-                      className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold cursor-pointer"
-                    >
-                      Да
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetOpen(false)}
-                      className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
-                    >
-                      Отмена
-                    </button>
-                  </div>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetOpen(false)}
+                    className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1442,10 +1506,21 @@ export default function App() {
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
-                  <span className="font-semibold">
-                    Важно: ответы и пояснения на сайте могут быть неверными.
-                  </span>{' '}
-                  Обязательно читайте и сверяйте спорные вопросы с учебником, конспектами лекций, ПУЭ и ГОСТ в папке с материалами. Если заметите ошибку, сообщите через кнопку{' '}
+                  {selectedTestPart === 3 ? (
+                    <>
+                      <span className="font-semibold">
+                        Внимание! Все вопросы в «Тесте 3» — это продукт воображения ИИ, составленный на основе учебника «Конструкции воздушных линий электропередачи электроэнергетических систем».
+                      </span>{' '}
+                      Формулировки, ответы и пояснения могут содержать неточности — обязательно сверяйте их с учебником, конспектами лекций, ПУЭ и ГОСТ в папке с материалами. Если заметите ошибку, сообщите через кнопку{' '}
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold">
+                        Важно: ответы и пояснения на сайте могут быть неверными.
+                      </span>{' '}
+                      Обязательно читайте и сверяйте спорные вопросы с учебником, конспектами лекций, ПУЭ и ГОСТ в папке с материалами. Если заметите ошибку, сообщите через кнопку{' '}
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1472,24 +1547,42 @@ export default function App() {
             </div>
           )}
 
-          {/* IF SELECTED TEST PART IS 3 (IN DEVELOPMENT) AND NOT ON ADMIN TAB */}
-          {selectedTestPart === 3 && activeTab !== 'admin_users' ? (
+          {/* TAB 1: MAIN PAGE — RANDOM TEST FROM EACH SECTION */}
+          {activeTab === 'test' && (
             <div className="space-y-6">
-              {/* Same Hero Interface Structure for Test 3 */}
+              {/* Hero Random Test Card */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div className="space-y-2 max-w-2xl">
-                    <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                    <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
                       <Shuffle className="w-4 h-4" />
-                      <span>Тест 3 · 3 раздел в разработке</span>
+                      <span>
+                        {selectedTestPart === 2
+                          ? 'Тест 2 · Генератор комплексного тестирования · 26 тем · 25 минут'
+                          : 'Тест 3 · Генератор комплексного тестирования · 10 тем · 15 минут'}
+                      </span>
                     </div>
                     <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                      Тест 3: случайные вопросы из каждого раздела
+                      Тест {selectedTestPart}: случайные вопросы из каждого раздела
                     </h1>
                     <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-                      Здесь будет доступен интерактивный тренажёр, тематические
-                      разделы, работа над ошибками, избранное и марафон по вопросам{' '}
-                      <strong>3-й части курса (Тест 3)</strong>.
+                      {selectedTestPart === 2 ? (
+                        <>
+                          При каждом запуске система формирует новый вариант теста, выбирая
+                          случайным образом по одному вопросу из всех{' '}
+                          <strong>26 тематических разделов</strong> курса (26 вопросов). К
+                          каждому ответу и ошибке даётся развёрнутый комментарий по конспекту
+                          лекций, ПУЭ и ГОСТ.
+                        </>
+                      ) : (
+                        <>
+                          При каждом запуске система формирует новый вариант теста, выбирая
+                          случайным образом по одному вопросу из всех{' '}
+                          <strong>10 тематических разделов</strong> 3-й части курса (10 вопросов).
+                          База включает {TEST3_QUESTIONS.length} вопросов (включая схемы, задачи
+                          с ручным вводом и разборы).
+                        </>
+                      )}
                     </p>
                   </div>
 
@@ -1498,29 +1591,38 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setSelectedTestPart(2)}
-                      className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                      className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                        selectedTestPart === 2
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
                     >
                       Тест 2
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedTestPart(3)}
-                      className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-blue-600 text-white shadow-2xs transition-colors cursor-pointer"
+                      className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                        selectedTestPart === 3
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
                     >
                       Тест 3
                     </button>
                   </div>
                 </div>
 
-                {/* Disabled / Preview Checkboxes matching Test 2 interface */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 opacity-60">
-                  <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                {/* Test Parameters Checkboxes (3 options) */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
                     <input
                       type="checkbox"
-                      disabled
                       checked={prioritizeUnlearnedInTest}
-                      readOnly
-                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
+                      onChange={(e) =>
+                        setPrioritizeUnlearnedInTest(e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
                     />
                     <div className="text-xs sm:text-sm">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
@@ -1531,267 +1633,146 @@ export default function App() {
                         допускали ошибку
                       </div>
                     </div>
-                  </div>
+                  </label>
 
-                  <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
                     <input
                       type="checkbox"
-                      disabled
                       checked={shuffleSectionsInTest}
-                      readOnly
-                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
+                      onChange={(e) =>
+                        setShuffleSectionsInTest(e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
                     />
                     <div className="text-xs sm:text-sm">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         Перемешать порядок разделов
                       </div>
                       <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                        Подавать вопросы в случайном порядке тем
+                        Подавать вопросы в случайном порядке тем (от 1-го к{' '}
+                        {partSections.length}-му)
                       </div>
                     </div>
-                  </div>
+                  </label>
 
-                  <div className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
                     <input
                       type="checkbox"
-                      disabled
                       checked={shuffleOptionsInTest}
-                      readOnly
-                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600"
+                      onChange={(e) =>
+                        setShuffleOptionsInTest(e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
                     />
                     <div className="text-xs sm:text-sm">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         Перемешивать варианты ответа
                       </div>
                       <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                        Менять местами порядок вариантов внутри каждого вопроса
+                        Менять местами порядок вариантов (а, б, в, г) внутри каждого
+                        вопроса
                       </div>
                     </div>
-                  </div>
+                  </label>
                 </div>
 
-                {/* In-Development Notice Card */}
-                <div className="p-6 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-                      3 раздел в разработке
-                    </div>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-                      Вопросы и разборы для 3-го теста сейчас готовятся к загрузке. Пока вы
-                      можете проходить все 417 вопросов во вкладке «Тест 2».
-                    </p>
-                  </div>
+                {/* Launch Button */}
+                <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={() => setSelectedTestPart(2)}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white shrink-0 transition-colors cursor-pointer"
+                    onClick={() => startRandomCrossSectionTest()}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm sm:text-base font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors cursor-pointer"
                   >
-                    <span>Вернуться к Тесту 2 (417 вопр.)</span>
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>
+                      {selectedTestPart === 2
+                        ? 'Начать Тест 2 (26 вопросов · 25 минут)'
+                        : 'Начать Тест 3 (10 вопросов · 15 минут)'}
+                    </span>
                   </button>
                 </div>
               </div>
-            </div>
-          ) : (
-            <>
-              {/* TAB 1: MAIN PAGE — RANDOM TEST 2 FROM EACH OF THE 26 SECTIONS */}
-              {activeTab === 'test' && (
-                <div className="space-y-6">
-                  {/* Hero Random Test Card */}
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6">
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                      <div className="space-y-2 max-w-2xl">
-                        <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                          <Shuffle className="w-4 h-4" />
-                          <span>Тест 2 · Генератор комплексного тестирования · 26 тем · 25 минут</span>
-                        </div>
-                        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                          Тест 2: случайные вопросы из каждого раздела
-                        </h1>
-                        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-                          При каждом запуске система формирует новый вариант теста, выбирая
-                          случайным образом по одному вопросу из всех{' '}
-                          <strong>26 тематических разделов</strong> курса (26 вопросов). К
-                          каждому ответу и ошибке даётся развёрнутый комментарий по конспекту
-                          лекций, ПУЭ и ГОСТ.
-                        </p>
-                      </div>
 
-                      {/* Quick Part Switcher inside Hero Card */}
-                      <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTestPart(2)}
-                          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-blue-600 text-white shadow-2xs transition-colors cursor-pointer"
-                        >
-                          Тест 2
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTestPart(3)}
-                          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors cursor-pointer"
-                        >
-                          Тест 3
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Test Parameters Checkboxes (3 options) */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-                      <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={prioritizeUnlearnedInTest}
-                          onChange={(e) =>
-                            setPrioritizeUnlearnedInTest(e.target.checked)
-                          }
-                          className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
-                        />
-                        <div className="text-xs sm:text-sm">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            Приоритет новым и ошибочным вопросам
-                          </div>
-                          <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                            Сначала выбираются вопросы, на которые вы ещё не отвечали или где
-                            допускали ошибку
-                          </div>
-                        </div>
-                      </label>
-
-                      <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={shuffleSectionsInTest}
-                          onChange={(e) =>
-                            setShuffleSectionsInTest(e.target.checked)
-                          }
-                          className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
-                        />
-                        <div className="text-xs sm:text-sm">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            Перемешать порядок разделов
-                          </div>
-                          <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                            Подавать вопросы в случайном порядке тем (от 1-го к 26-му)
-                          </div>
-                        </div>
-                      </label>
-
-                      <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={shuffleOptionsInTest}
-                          onChange={(e) =>
-                            setShuffleOptionsInTest(e.target.checked)
-                          }
-                          className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-500"
-                        />
-                        <div className="text-xs sm:text-sm">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            Перемешивать варианты ответа
-                          </div>
-                          <div className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">
-                            Менять местами порядок вариантов (а, б, в, г) внутри каждого
-                            вопроса
-                          </div>
-                        </div>
-                      </label>
-                    </div>
-
-                    {/* Launch Button */}
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => startRandomCrossSectionTest()}
-                        className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm sm:text-base font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors cursor-pointer"
-                      >
-                        <Play className="w-4 h-4 fill-current" />
-                        <span>Начать Тест 2 (26 вопросов · 25 минут)</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Overview of the 26 Sections Included in the Random Test */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-                        Охват разделов в Тесте 2 (26 тем)
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('sections')}
-                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                      >
-                        Перейти к изучению по разделам →
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {SECTIONS.map((sec) => {
-                        const secQs = getQuestionsBySection(sec.id);
-                        const solvedCount = secQs.filter(
-                          (q) =>
-                            progressMap[q.id]?.status === 'correct' ||
-                            progressMap[q.id]?.status === 'mastered'
-                        ).length;
-                        const mistakeCount = secQs.filter(
-                          (q) => progressMap[q.id]?.status === 'mistake'
-                        ).length;
-
-                        return (
-                          <div
-                            key={sec.id}
-                            onClick={() => handleOpenSectionWithPrompt(sec.id)}
-                            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-                                <span className="font-mono text-blue-600 dark:text-blue-400 mr-1">
-                                  {sec.id}.
-                                </span>
-                                {sec.shortTag}
-                              </div>
-                              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-                                {solvedCount}/{sec.questionCount}
-                              </span>
-                            </div>
-
-                            <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-                              <div
-                                className="bg-emerald-500 h-full"
-                                style={{
-                                  width: `${(solvedCount / sec.questionCount) * 100}%`,
-                                }}
-                              />
-                              <div
-                                className="bg-rose-500 h-full"
-                                style={{
-                                  width: `${(mistakeCount / sec.questionCount) * 100}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+              {/* Overview of Sections Included in the Random Test */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                    Охват разделов в Тесте {selectedTestPart} ({partSections.length} тем)
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('sections')}
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Перейти к изучению по разделам →
+                  </button>
                 </div>
-              )}
 
-          {/* TAB 2: BY SECTIONS (26 РАЗДЕЛОВ КОНСПЕКТА) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {partSections.map((sec) => {
+                    const displaySecId = sec.id > 100 ? sec.id - 100 : sec.id;
+                    const secQs = getQuestionsBySection(sec.id);
+                    const solvedCount = secQs.filter(
+                      (q) =>
+                        progressMap[q.id]?.status === 'correct' ||
+                        progressMap[q.id]?.status === 'mastered'
+                    ).length;
+                    const mistakeCount = secQs.filter(
+                      (q) => progressMap[q.id]?.status === 'mistake'
+                    ).length;
+
+                    return (
+                      <div
+                        key={sec.id}
+                        onClick={() => handleOpenSectionWithPrompt(sec.id)}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                            <span className="font-mono text-blue-600 dark:text-blue-400 mr-1">
+                              {displaySecId}.
+                            </span>
+                            {sec.shortTag}
+                          </div>
+                          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                            {solvedCount}/{sec.questionCount}
+                          </span>
+                        </div>
+
+                        <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                          <div
+                            className="bg-emerald-500 h-full"
+                            style={{
+                              width: `${(solvedCount / sec.questionCount) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="bg-rose-500 h-full"
+                            style={{
+                              width: `${(mistakeCount / sec.questionCount) * 100}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: BY SECTIONS */}
           {activeTab === 'sections' && (
             <div className="space-y-5">
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
-                  Обучение по 26 тематическим разделам курса
+                  Обучение по {partSections.length} тематическим разделам
                 </h1>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-                  Проходите темы последовательно по конспекту лекций — к каждому
-                  вопросу приведена ссылка на страницу лекции, пункт ПУЭ или ГОСТ
-                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {SECTIONS.map((sec) => {
+                {partSections.map((sec) => {
+                  const displaySecId = sec.id > 100 ? sec.id - 100 : sec.id;
                   const secQs = getQuestionsBySection(sec.id);
                   const solvedCount = secQs.filter(
                     (q) =>
@@ -1812,7 +1793,7 @@ export default function App() {
                         <div className="flex items-start justify-between gap-3">
                           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
                             <span className="font-mono text-blue-600 dark:text-blue-400 mr-1.5">
-                              {sec.id}.
+                              {displaySecId}.
                             </span>
                             {sec.title}
                           </h2>
@@ -1852,7 +1833,10 @@ export default function App() {
                             resumeInfo.answeredCount < resumeInfo.totalCount && (
                               <div className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
                                 Остановились на вопросе №{resumeInfo.resumeIndex + 1} (
-                                {resumeInfo.resumeQuestion?.id})
+                                {resumeInfo.resumeQuestion
+                                  ? formatQuestionNumber(resumeInfo.resumeQuestion)
+                                  : ''}
+                                )
                               </div>
                             )}
                         </div>
@@ -1886,7 +1870,7 @@ export default function App() {
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
-                    Работа над ошибками ({mistakeQuestions.length})
+                    Работа над ошибками — Тест {selectedTestPart} ({partMistakeQuestions.length})
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                     Сюда автоматически попадают все вопросы, в которых вы ошиблись при
@@ -1895,26 +1879,26 @@ export default function App() {
                   </p>
                 </div>
 
-                {mistakeQuestions.length > 0 && (
+                {partMistakeQuestions.length > 0 && (
                   <button
                     type="button"
                     onClick={() =>
                       setActiveSession({
                         mode: 'mistakes',
-                        title: 'Тренировка: Работа над ошибками',
-                        subtitle: `Вопросов к исправлению: ${mistakeQuestions.length}`,
-                        initialQuestions: mistakeQuestions,
+                        title: `Тренировка: Работа над ошибками (Тест ${selectedTestPart})`,
+                        subtitle: `Вопросов к исправлению: ${partMistakeQuestions.length}`,
+                        initialQuestions: partMistakeQuestions,
                       })
                     }
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors shrink-0 cursor-pointer"
                   >
                     <Play className="w-4 h-4" />
-                    <span>Отработать все ошибки ({mistakeQuestions.length})</span>
+                    <span>Отработать все ошибки ({partMistakeQuestions.length})</span>
                   </button>
                 )}
               </div>
 
-              {mistakeQuestions.length === 0 ? (
+              {partMistakeQuestions.length === 0 ? (
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
                   <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
                   <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -1928,8 +1912,10 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {mistakeQuestions.map((q) => {
-                    const sec = SECTIONS.find((s) => s.id === q.sectionId);
+                  {partMistakeQuestions.map((q) => {
+                    const sec = ALL_SECTIONS.find((s) => s.id === q.sectionId);
+                    const displaySecId =
+                      q.sectionId > 100 ? q.sectionId - 100 : q.sectionId;
                     const isBookmarked = Boolean(progressMap[q.id]?.bookmarked);
                     return (
                       <div
@@ -1939,9 +1925,11 @@ export default function App() {
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
-                              Вопрос {q.id}
+                              Вопрос {formatQuestionNumber(q)}
                             </span>
-                            <span>· Раздел {q.sectionId} ({sec?.shortTag}) ·</span>
+                            <span>
+                              · Раздел {displaySecId} ({sec?.shortTag}) ·
+                            </span>
                             <span>{q.sourceRef}</span>
                             {q.unreliableBadge && (
                               <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
@@ -1962,6 +1950,8 @@ export default function App() {
                                       return `${optId}: ${val}`;
                                     })
                                     .join('; ')
+                                : q.type === 'input'
+                                ? q.correctAnswers[0]
                                 : q.correctAnswers.join(', ')}
                             </span>
                             <button
@@ -1989,13 +1979,20 @@ export default function App() {
                           <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 flex justify-center">
                             <img
                               src={q.figure}
-                              alt={q.figureCaption || `Схема к вопросу ${q.id}`}
+                              alt={q.figureCaption || `Схема к вопросу ${formatQuestionNumber(q)}`}
                               className="max-h-52 w-auto object-contain bg-white p-1.5 rounded"
                             />
                           </div>
                         )}
 
-                        {q.type === 'matching' ? (
+                        {q.type === 'input' ? (
+                          <div className="px-3.5 py-2.5 rounded-lg border bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 text-sm font-medium text-slate-900 dark:text-slate-100">
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400 mr-1.5">
+                              Эталонный ответ (ввод):
+                            </span>
+                            {q.correctAnswers[0]}
+                          </div>
+                        ) : q.type === 'matching' ? (
                           <div className="space-y-1.5 text-sm">
                             {q.options.map((opt) => {
                               const matchPair = q.correctAnswers.find((ca) =>
@@ -2057,7 +2054,7 @@ export default function App() {
 
                         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
                           <strong className="text-slate-900 dark:text-slate-100">
-                            Разбор по конспекту ({q.sourceRef}):{' '}
+                            Пояснение ({q.sourceRef}):{' '}
                           </strong>
                           {q.explanation}
                         </div>
@@ -2075,7 +2072,7 @@ export default function App() {
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
-                    Избранные вопросы ({bookmarkedQuestions.length})
+                    Избранные вопросы — Тест {selectedTestPart} ({partBookmarkedQuestions.length})
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                     Вопросы, которые вы отметили закладкой для быстрого повторения и
@@ -2083,26 +2080,26 @@ export default function App() {
                   </p>
                 </div>
 
-                {bookmarkedQuestions.length > 0 && (
+                {partBookmarkedQuestions.length > 0 && (
                   <button
                     type="button"
                     onClick={() =>
                       setActiveSession({
                         mode: 'bookmarks',
-                        title: 'Тренировка по избранным вопросам',
-                        subtitle: `Вопросов в избранном: ${bookmarkedQuestions.length}`,
-                        initialQuestions: bookmarkedQuestions,
+                        title: `Тренировка по избранным вопросам (Тест ${selectedTestPart})`,
+                        subtitle: `Вопросов в избранном: ${partBookmarkedQuestions.length}`,
+                        initialQuestions: partBookmarkedQuestions,
                       })
                     }
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors shrink-0 cursor-pointer"
                   >
                     <Play className="w-4 h-4" />
-                    <span>Решать избранное ({bookmarkedQuestions.length})</span>
+                    <span>Решать избранное ({partBookmarkedQuestions.length})</span>
                   </button>
                 )}
               </div>
 
-              {bookmarkedQuestions.length === 0 ? (
+              {partBookmarkedQuestions.length === 0 ? (
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
                   <Bookmark className="w-10 h-10 text-amber-500 mx-auto" />
                   <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -2115,8 +2112,10 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {bookmarkedQuestions.map((q) => {
-                    const sec = SECTIONS.find((s) => s.id === q.sectionId);
+                  {partBookmarkedQuestions.map((q) => {
+                    const sec = ALL_SECTIONS.find((s) => s.id === q.sectionId);
+                    const displaySecId =
+                      q.sectionId > 100 ? q.sectionId - 100 : q.sectionId;
                     return (
                       <div
                         key={q.id}
@@ -2125,9 +2124,11 @@ export default function App() {
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
-                              Вопрос {q.id}
+                              Вопрос {formatQuestionNumber(q)}
                             </span>
-                            <span>· Раздел {q.sectionId} ({sec?.shortTag}) ·</span>
+                            <span>
+                              · Раздел {displaySecId} ({sec?.shortTag}) ·
+                            </span>
                             <span>{q.sourceRef}</span>
                             {q.unreliableBadge && (
                               <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 inline-flex items-center gap-1">
@@ -2148,6 +2149,8 @@ export default function App() {
                                       return `${optId}: ${val}`;
                                     })
                                     .join('; ')
+                                : q.type === 'input'
+                                ? q.correctAnswers[0]
                                 : q.correctAnswers.join(', ')}
                             </span>
                             <button
@@ -2170,13 +2173,20 @@ export default function App() {
                           <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3 flex justify-center">
                             <img
                               src={q.figure}
-                              alt={q.figureCaption || `Схема к вопросу ${q.id}`}
+                              alt={q.figureCaption || `Схема к вопросу ${formatQuestionNumber(q)}`}
                               className="max-h-52 w-auto object-contain bg-white p-1.5 rounded"
                             />
                           </div>
                         )}
 
-                        {q.type === 'matching' ? (
+                        {q.type === 'input' ? (
+                          <div className="px-3.5 py-2.5 rounded-lg border bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 text-sm font-medium text-slate-900 dark:text-slate-100">
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400 mr-1.5">
+                              Эталонный ответ (ввод):
+                            </span>
+                            {q.correctAnswers[0]}
+                          </div>
+                        ) : q.type === 'matching' ? (
                           <div className="space-y-1.5 text-sm">
                             {q.options.map((opt) => {
                               const matchPair = q.correctAnswers.find((ca) =>
@@ -2238,7 +2248,7 @@ export default function App() {
 
                         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
                           <strong className="text-slate-900 dark:text-slate-100">
-                            Разбор по конспекту ({q.sourceRef}):{' '}
+                            Пояснение ({q.sourceRef}):{' '}
                           </strong>
                           {q.explanation}
                         </div>
@@ -2250,33 +2260,31 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB 4: MARATHON 417 & SPECIALIZED DRILLS */}
+          {/* TAB 5: MARATHON & SPECIALIZED DRILLS */}
           {activeTab === 'marathon' && (
             <div className="space-y-5">
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
-                  Марафон 417 и специализированные тренажёры
+                  Марафон {partQuestions.length} и специализированные тренажёры
                 </h1>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-                  Интенсивные режимы для полной проверки знаний перед экзаменом по
-                  Электроэнергетическим системам и сетям
-                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Card 1: Full 417 Sequential Marathon */}
+                {/* Card 1: Full Sequential Marathon */}
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold text-sm">
                       <Layers className="w-4 h-4" />
-                      <span>Классический марафон (1.1 → 26.12)</span>
+                      <span>
+                        Классический марафон ({selectedTestPart === 2 ? '1.1 → 26.12' : '1.1 → 10.11'})
+                      </span>
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                      Все 417 вопросов по порядку
+                      Все {partQuestions.length} вопросов по порядку
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      Последовательное прохождение всей базы оценочных материалов от 1-го
-                      до 26-го раздела с мгновенным комментарием к каждому ответу.
+                      Последовательное прохождение всей базы Теста {selectedTestPart} от 1-го до{' '}
+                      {partSections.length}-го раздела с мгновенным комментарием к каждому ответу.
                     </p>
                   </div>
                   <button
@@ -2284,18 +2292,18 @@ export default function App() {
                     onClick={() =>
                       setActiveSession({
                         mode: 'marathon',
-                        title: 'Марафон 417 (по порядку разделов)',
-                        subtitle: 'Все 417 вопросов курса от 1.1 до 26.12',
-                        initialQuestions: ALL_QUESTIONS,
+                        title: `Марафон ${partQuestions.length} (Тест ${selectedTestPart} · по порядку)`,
+                        subtitle: `Все ${partQuestions.length} вопросов курса по порядку`,
+                        initialQuestions: partQuestions,
                       })
                     }
                     className="w-full py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
                   >
-                    Начать полный марафон (417 вопросов)
+                    Начать полный марафон ({partQuestions.length} вопросов)
                   </button>
                 </div>
 
-                {/* Card 2: Shuffled 417 Marathon */}
+                {/* Card 2: Shuffled Marathon */}
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold text-sm">
@@ -2303,23 +2311,23 @@ export default function App() {
                       <span>Случайный порядок</span>
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                      Перемешанный марафон (417 вопросов)
+                      Перемешанный марафон ({partQuestions.length} вопросов)
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      Исключает механическое запоминание порядка номеров — вопросы из всех
-                      26 разделов подаются в случайной последовательности.
+                      Исключает механическое запоминание порядка номеров — вопросы из всех{' '}
+                      {partSections.length} разделов подаются в случайной последовательности.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      const shuffled = [...ALL_QUESTIONS].sort(
+                      const shuffled = [...partQuestions].sort(
                         () => Math.random() - 0.5
                       );
                       setActiveSession({
                         mode: 'marathon',
-                        title: 'Марафон 417 (случайный порядок)',
-                        subtitle: 'Все 417 вопросов в перемешанном порядке',
+                        title: `Марафон ${partQuestions.length} (Тест ${selectedTestPart} · перемешанный)`,
+                        subtitle: `Все ${partQuestions.length} вопросов в случайном порядке`,
                         initialQuestions: shuffled,
                       });
                     }}
@@ -2334,25 +2342,26 @@ export default function App() {
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold text-sm">
                       <ImageIcon className="w-4 h-4" />
-                      <span>Графики, схемы замещения и P-Q-диаграммы</span>
+                      <span>Графики, схемы и конструкции</span>
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                       Тренажёр по рисункам и схемам (
-                      {ALL_QUESTIONS.filter((q) => q.figure).length} вопр.)
+                      {partQuestions.filter((q) => q.figure).length} вопр.)
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      Все вопросы с графиками нагрузок, моментами машин, P-Q-диаграммой
-                      генератора, схемами включения КУ и кривыми потерь.
+                      {selectedTestPart === 2
+                        ? 'Все вопросы с графиками нагрузок, моментами машин, P-Q-диаграммой генератора, схемами включения КУ и кривыми потерь.'
+                        : 'Все 38 вопросов Теста 3 с чертежами пролётов, проводами, опорами, элементами кабелей и схемами замещения.'}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      const figQs = ALL_QUESTIONS.filter((q) => q.figure);
+                      const figQs = partQuestions.filter((q) => q.figure);
                       setActiveSession({
                         mode: 'marathon',
-                        title: 'Тренажёр по графикам и схемам',
-                        subtitle: `Вопросы с иллюстрациями из PDF: ${figQs.length} шт.`,
+                        title: `Тренажёр по рисункам и схемам (Тест ${selectedTestPart})`,
+                        subtitle: `Вопросы с иллюстрациями: ${figQs.length} шт.`,
                         initialQuestions: figQs,
                       });
                     }}
@@ -2362,38 +2371,53 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Card 4: Hard Multiple-Choice & Ordering Questions */}
+                {/* Card 4: Hard Multiple-Choice, Ordering & Text Input Questions */}
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400 font-semibold text-sm">
                       <CheckSquare className="w-4 h-4" />
-                      <span>Сложные вопросы с несколькими ответами</span>
+                      <span>
+                        {selectedTestPart === 2
+                          ? 'Сложные вопросы с несколькими ответами'
+                          : 'Задачи с ручным вводом и множественным выбором'}
+                      </span>
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                      Множественный выбор и ранжирование (
-                      {
-                        ALL_QUESTIONS.filter(
-                          (q) => q.type === 'multiple' || q.type === 'order'
-                        ).length
-                      }{' '}
-                      вопр.)
+                      {selectedTestPart === 2
+                        ? `Множественный выбор и ранжирование (${
+                            partQuestions.filter(
+                              (q) => q.type === 'multiple' || q.type === 'order'
+                            ).length
+                          } вопр.)`
+                        : `Несколько ответов и ручной ввод (${
+                            partQuestions.filter(
+                              (q) => q.type === 'multiple' || q.type === 'input'
+                            ).length
+                          } вопр.)`}
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      Вопросы, где чаще всего теряют баллы: выбор нескольких правильных
-                      вариантов из 4–14 пунктов и ранжирование мощностей (9.7–9.10).
+                      {selectedTestPart === 2
+                        ? 'Вопросы, где чаще всего теряют баллы: выбор нескольких правильных вариантов из 4–14 пунктов и ранжирование мощностей (9.7–9.10).'
+                        : 'Вопросы с открытым вводом числа или термина без подсказок, а также задания на множественный выбор.'}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      const multiQs = ALL_QUESTIONS.filter(
-                        (q) => q.type === 'multiple' || q.type === 'order'
+                      const hardQs = partQuestions.filter(
+                        (q) =>
+                          q.type === 'multiple' ||
+                          q.type === 'order' ||
+                          q.type === 'input'
                       );
                       setActiveSession({
                         mode: 'marathon',
-                        title: 'Тренажёр: Множественный выбор и порядок',
-                        subtitle: `Сложные вопросы: ${multiQs.length} шт.`,
-                        initialQuestions: multiQs,
+                        title:
+                          selectedTestPart === 2
+                            ? 'Тренажёр: Множественный выбор и порядок'
+                            : 'Тренажёр: Несколько ответов и ручной ввод (Тест 3)',
+                        subtitle: `Сложные вопросы: ${hardQs.length} шт.`,
+                        initialQuestions: hardQs,
                       });
                     }}
                     className="w-full py-2.5 rounded-lg text-sm font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer"
@@ -2402,26 +2426,26 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Card 5: Questions Not from Lectures */}
+                {/* Card 5: Questions Not from Lectures / Unverified */}
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-4 md:col-span-2">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold text-sm">
                       <AlertTriangle className="w-4 h-4" />
-                      <span>ПУЭ, ГОСТ и отраслевые стандарты</span>
+                      <span>ПУЭ, ГОСТ и внешние материалы</span>
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                      Вопросы не из лекций ({ALL_QUESTIONS.filter(isQuestionNotInLecture).length} вопр.)
+                      Вопросы не из лекций ({partQuestions.filter(isQuestionNotInLecture).length} вопр.)
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      Вопросы, ответов на которые нет напрямую в конспекте лекций: требования
-                      ПУЭ (категории надёжности, ПУЭ-6/7), ГОСТ 32144 на качество электроэнергии,
-                      географические шкалы напряжений РФ, статистика потерь и нормы проектирования.
+                      {selectedTestPart === 2
+                        ? 'Вопросы, ответов на которые нет напрямую в конспекте лекций: требования ПУЭ (категории надёжности, ПУЭ-6/7), ГОСТ 32144 на качество электроэнергии, географические шкалы напряжений РФ, статистика потерь и нормы проектирования.'
+                        : 'Вопросы, ответов на которые нет напрямую в основном учебнике и лекциях либо формулировка содержит неоднозначный/недостоверный ключ.'}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      const notInLectureQs = ALL_QUESTIONS.filter(isQuestionNotInLecture);
+                      const notInLectureQs = partQuestions.filter(isQuestionNotInLecture);
                       setActiveSession({
                         mode: 'marathon',
                         title: 'Тренажёр: Вопросы не из лекций',
@@ -2431,32 +2455,33 @@ export default function App() {
                     }}
                     className="w-full sm:w-auto self-start px-6 py-2.5 rounded-lg text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors cursor-pointer"
                   >
-                    Тренировать вопросы не из лекций ({ALL_QUESTIONS.filter(isQuestionNotInLecture).length} вопросов)
+                    Тренировать вопросы не из лекций ({partQuestions.filter(isQuestionNotInLecture).length} вопросов)
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-              {/* TAB 5: ADMIN USERS DIRECTORY & EXPORT */}
-              {activeTab === 'admin_users' && isUserAdmin(currentUser) && (
-                <AdminUsersView
-                  totalQuestionsCount={ALL_QUESTIONS.length}
-                  onEnsureSync={async () => {
-                    await handleForceCloudSync();
-                  }}
-                />
-              )}
-            </>
+          {/* TAB 6: ADMIN USERS DIRECTORY & EXPORT */}
+          {activeTab === 'admin_users' && isUserAdmin(currentUser) && (
+            <AdminUsersView
+              totalQuestionsCount={ALL_QUESTIONS.length}
+              onEnsureSync={async () => {
+                await handleForceCloudSync();
+              }}
+            />
           )}
         </main>
       )}
 
       {/* Section Resume or Start From Beginning Choice Modal */}
       {sectionResumeModalSecId !== null && (() => {
-        const sec = SECTIONS.find((s) => s.id === sectionResumeModalSecId);
+        const sec = ALL_SECTIONS.find((s) => s.id === sectionResumeModalSecId);
         const info = getSectionResumeInfo(sectionResumeModalSecId);
         if (!sec) return null;
+        const displaySecId = sec.id > 100 ? sec.id - 100 : sec.id;
+        const totalSecInPart =
+          sec.id > 100 ? TEST3_SECTIONS.length : SECTIONS.length;
 
         return (
           <div
@@ -2470,7 +2495,7 @@ export default function App() {
               <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div>
                   <div className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400">
-                    Раздел {sec.id} из 26
+                    Раздел {displaySecId} из {totalSecInPart}
                   </div>
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 leading-snug mt-0.5">
                     {sec.title}
@@ -2511,7 +2536,7 @@ export default function App() {
                   <div className="pt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                     <span className="font-semibold text-slate-900 dark:text-slate-100">
                       Точка продолжения — вопрос №{info.resumeIndex + 1} (
-                      {info.resumeQuestion.id}):
+                      {formatQuestionNumber(info.resumeQuestion)}):
                     </span>{' '}
                     <span className="line-clamp-2 italic">
                       «{info.resumeQuestion.text}»
@@ -2533,7 +2558,10 @@ export default function App() {
                   <Play className="w-4 h-4 fill-current shrink-0" />
                   <span>
                     Продолжить с вопроса №{info.resumeIndex + 1} (
-                    {info.resumeQuestion?.id})
+                    {info.resumeQuestion
+                      ? formatQuestionNumber(info.resumeQuestion)
+                      : ''}
+                    )
                   </span>
                 </button>
 
@@ -2555,7 +2583,7 @@ export default function App() {
         );
       })()}
 
-      {/* Fast Search Across All 417 Questions Modal */}
+      {/* Fast Search Across All Questions Modal */}
       <SearchModal
         isOpen={searchModalOpen}
         onClose={() => setSearchModalOpen(false)}
@@ -2563,7 +2591,7 @@ export default function App() {
         progressMap={progressMap}
         onToggleBookmark={handleToggleBookmark}
         onStartFromQuestion={(q) => {
-          setSelectedTestPart(2);
+          setSelectedTestPart(q.testPart || (q.sectionId > 100 ? 3 : 2));
           startSectionSession(q.sectionId, false, q.id);
         }}
       />

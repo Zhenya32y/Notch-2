@@ -39,21 +39,21 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { TicketAttemptRecord, UserQuestionProgress } from '../types/quiz';
 
-// Silence verbose internal Firestore offline connection warning logs
+// Silence internal Firestore SDK transport timeout noise; app-level handleFirestoreError logs structured errors
 try {
-  setLogLevel('error');
+  setLogLevel('silent');
 } catch {
   // Ignore in case of environment limitation
 }
 
 const app = initializeApp(firebaseConfig);
 
-// Configure Long Polling + Memory Cache (localStorage already handles offline persistence without stuck IndexedDB write queues)
+// Use auto-detect long polling + memory cache so WebChannel connects fast without stalling 10s on forced long-polling
 try {
   initializeFirestore(
     app,
     {
-      experimentalForceLongPolling: true,
+      experimentalAutoDetectLongPolling: true,
       localCache: memoryLocalCache(),
     },
     firebaseConfig.firestoreDatabaseId
@@ -64,10 +64,35 @@ try {
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
+// Pause Firestore network when the browser is offline so it doesn't stall for 10s waiting on backend
+if (typeof window !== 'undefined') {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    disableNetwork(db).catch(() => {});
+  }
+  window.addEventListener('offline', () => {
+    disableNetwork(db).catch(() => {});
+  });
+  window.addEventListener('online', () => {
+    if (!isQuotaCooldownActive()) {
+      enableNetwork(db).catch(() => {});
+    }
+  });
+}
+
 // Validate initial Firestore server reachability cleanly
-getDocFromServer(doc(db, 'test', 'connection')).catch(() => {
-  // Ignore connection probe failures when offline or blocked by rules
-});
+async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      // Handled gracefully by localStorage fallback
+    }
+  }
+}
+void testConnection();
 
 // Initialize Auth with browserLocalPersistence first so sessions survive browser/tab restarts indefinitely
 function createPersistentAuth() {
@@ -394,7 +419,7 @@ export function handleFirestoreError(
 export const USER_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 export const MAX_USER_ID_LENGTH = 128;
 export const MAX_DISPLAY_NAME_LENGTH = 100;
-export const MAX_QUESTIONS_MAP_SIZE = 500;
+export const MAX_QUESTIONS_MAP_SIZE = 1000;
 export const MAX_TICKETS_MAP_SIZE = 30;
 
 export function sanitizeDisplayName(rawName?: string | null, email?: string | null): string {
@@ -612,9 +637,9 @@ export async function saveUserProgressToCloud(
       if (p.bookmarked) bookmarkedCount++;
     });
     return {
-      boundedSolved: Math.min(500, solvedCount),
-      boundedMistakes: Math.min(500, mistakesCount),
-      boundedBookmarked: Math.min(500, bookmarkedCount),
+      boundedSolved: Math.min(1000, solvedCount),
+      boundedMistakes: Math.min(1000, mistakesCount),
+      boundedBookmarked: Math.min(1000, bookmarkedCount),
       passedTicketsCount: Math.min(
         25,
         Object.values(tMap).filter((t) => t.passed).length
@@ -656,6 +681,15 @@ export async function saveUserProgressToCloud(
     return {
       syncedToServer: false,
       reason: 'no-auth',
+      mergedQuestions: progressMap,
+      mergedTickets: ticketRecords,
+    };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      syncedToServer: false,
+      reason: 'offline',
       mergedQuestions: progressMap,
       mergedTickets: ticketRecords,
     };

@@ -223,8 +223,74 @@ export interface UserAccountRecord {
   solvedCount: number;
   mistakesCount: number;
   bookmarkedCount: number;
+  test2SolvedCount?: number;
+  test2MistakesCount?: number;
+  test2BookmarkedCount?: number;
+  test3SolvedCount?: number;
+  test3MistakesCount?: number;
+  test3BookmarkedCount?: number;
   createdAtMs: number | null;
   updatedAtMs: number | null;
+}
+
+export function computeDetailedQuestionStats(
+  qMap: Record<string, UserQuestionProgress>
+): {
+  boundedSolved: number;
+  boundedMistakes: number;
+  boundedBookmarked: number;
+  test2SolvedCount: number;
+  test2MistakesCount: number;
+  test2BookmarkedCount: number;
+  test3SolvedCount: number;
+  test3MistakesCount: number;
+  test3BookmarkedCount: number;
+} {
+  let solvedCount = 0;
+  let mistakesCount = 0;
+  let bookmarkedCount = 0;
+  let test2SolvedCount = 0;
+  let test2MistakesCount = 0;
+  let test2BookmarkedCount = 0;
+  let test3SolvedCount = 0;
+  let test3MistakesCount = 0;
+  let test3BookmarkedCount = 0;
+
+  Object.entries(qMap || {}).forEach(([qId, p]) => {
+    if (!p) return;
+    const isT3 = qId.startsWith('t3_') || p.questionId?.startsWith('t3_');
+    const isSolved = p.status === 'correct' || p.status === 'mastered';
+    const isMistake = p.status === 'mistake';
+    const isBookmarked = Boolean(p.bookmarked);
+
+    if (isSolved) {
+      solvedCount++;
+      if (isT3) test3SolvedCount++;
+      else test2SolvedCount++;
+    }
+    if (isMistake) {
+      mistakesCount++;
+      if (isT3) test3MistakesCount++;
+      else test2MistakesCount++;
+    }
+    if (isBookmarked) {
+      bookmarkedCount++;
+      if (isT3) test3BookmarkedCount++;
+      else test2BookmarkedCount++;
+    }
+  });
+
+  return {
+    boundedSolved: Math.min(1000, solvedCount),
+    boundedMistakes: Math.min(1000, mistakesCount),
+    boundedBookmarked: Math.min(1000, bookmarkedCount),
+    test2SolvedCount: Math.min(1000, test2SolvedCount),
+    test2MistakesCount: Math.min(1000, test2MistakesCount),
+    test2BookmarkedCount: Math.min(1000, test2BookmarkedCount),
+    test3SolvedCount: Math.min(1000, test3SolvedCount),
+    test3MistakesCount: Math.min(1000, test3MistakesCount),
+    test3BookmarkedCount: Math.min(1000, test3BookmarkedCount),
+  };
 }
 
 export function loadLocalAccountsMirror(): Record<string, UserAccountRecord> {
@@ -628,18 +694,9 @@ export async function saveUserProgressToCloud(
     qMap: Record<string, UserQuestionProgress>,
     tMap: Record<string, TicketAttemptRecord>
   ) => {
-    let solvedCount = 0;
-    let mistakesCount = 0;
-    let bookmarkedCount = 0;
-    Object.values(qMap).forEach((p) => {
-      if (p.status === 'correct' || p.status === 'mastered') solvedCount++;
-      if (p.status === 'mistake') mistakesCount++;
-      if (p.bookmarked) bookmarkedCount++;
-    });
+    const detailed = computeDetailedQuestionStats(qMap);
     return {
-      boundedSolved: Math.min(1000, solvedCount),
-      boundedMistakes: Math.min(1000, mistakesCount),
-      boundedBookmarked: Math.min(1000, bookmarkedCount),
+      ...detailed,
       passedTicketsCount: Math.min(
         25,
         Object.values(tMap).filter((t) => t.passed).length
@@ -663,6 +720,12 @@ export async function saveUserProgressToCloud(
       solvedCount: initialStats.boundedSolved,
       mistakesCount: initialStats.boundedMistakes,
       bookmarkedCount: initialStats.boundedBookmarked,
+      test2SolvedCount: initialStats.test2SolvedCount,
+      test2MistakesCount: initialStats.test2MistakesCount,
+      test2BookmarkedCount: initialStats.test2BookmarkedCount,
+      test3SolvedCount: initialStats.test3SolvedCount,
+      test3MistakesCount: initialStats.test3MistakesCount,
+      test3BookmarkedCount: initialStats.test3BookmarkedCount,
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
     });
@@ -881,6 +944,12 @@ export async function saveUserProgressToCloud(
       solvedCount: finalStats.boundedSolved,
       mistakesCount: finalStats.boundedMistakes,
       bookmarkedCount: finalStats.boundedBookmarked,
+      test2SolvedCount: finalStats.test2SolvedCount,
+      test2MistakesCount: finalStats.test2MistakesCount,
+      test2BookmarkedCount: finalStats.test2BookmarkedCount,
+      test3SolvedCount: finalStats.test3SolvedCount,
+      test3MistakesCount: finalStats.test3MistakesCount,
+      test3BookmarkedCount: finalStats.test3BookmarkedCount,
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
     });
@@ -1097,21 +1166,25 @@ export function subscribeToAllUserAccountsForAdmin(
       if (acc) {
         const mergedRecord: UserAccountRecord = {
           ...acc,
-          solvedCount: Math.max(
-            acc.solvedCount,
-            prog?.solvedCount ?? 0,
-            loc?.solvedCount ?? 0
-          ),
-          mistakesCount: Math.max(
-            acc.mistakesCount,
-            prog?.mistakesCount ?? 0,
-            loc?.mistakesCount ?? 0
-          ),
-          bookmarkedCount: Math.max(
-            acc.bookmarkedCount,
-            prog?.bookmarkedCount ?? 0,
-            loc?.bookmarkedCount ?? 0
-          ),
+          solvedCount: prog
+            ? prog.solvedCount ?? acc.solvedCount
+            : Math.max(acc.solvedCount, loc?.solvedCount ?? 0),
+          mistakesCount: prog
+            ? prog.mistakesCount ?? acc.mistakesCount
+            : Math.max(acc.mistakesCount, loc?.mistakesCount ?? 0),
+          bookmarkedCount: prog
+            ? prog.bookmarkedCount ?? acc.bookmarkedCount
+            : Math.max(acc.bookmarkedCount, loc?.bookmarkedCount ?? 0),
+          test2SolvedCount: prog?.test2SolvedCount ?? loc?.test2SolvedCount ?? 0,
+          test2MistakesCount:
+            prog?.test2MistakesCount ?? loc?.test2MistakesCount ?? 0,
+          test2BookmarkedCount:
+            prog?.test2BookmarkedCount ?? loc?.test2BookmarkedCount ?? 0,
+          test3SolvedCount: prog?.test3SolvedCount ?? loc?.test3SolvedCount ?? 0,
+          test3MistakesCount:
+            prog?.test3MistakesCount ?? loc?.test3MistakesCount ?? 0,
+          test3BookmarkedCount:
+            prog?.test3BookmarkedCount ?? loc?.test3BookmarkedCount ?? 0,
           updatedAtMs:
             Math.max(
               acc.updatedAtMs || 0,
@@ -1149,15 +1222,19 @@ export function subscribeToAllUserAccountsForAdmin(
           email,
           displayName,
           authProvider,
-          solvedCount: Math.max(prog?.solvedCount ?? 0, loc?.solvedCount ?? 0),
-          mistakesCount: Math.max(
-            prog?.mistakesCount ?? 0,
-            loc?.mistakesCount ?? 0
-          ),
-          bookmarkedCount: Math.max(
-            prog?.bookmarkedCount ?? 0,
-            loc?.bookmarkedCount ?? 0
-          ),
+          solvedCount: prog?.solvedCount ?? loc?.solvedCount ?? 0,
+          mistakesCount: prog?.mistakesCount ?? loc?.mistakesCount ?? 0,
+          bookmarkedCount: prog?.bookmarkedCount ?? loc?.bookmarkedCount ?? 0,
+          test2SolvedCount: prog?.test2SolvedCount ?? loc?.test2SolvedCount ?? 0,
+          test2MistakesCount:
+            prog?.test2MistakesCount ?? loc?.test2MistakesCount ?? 0,
+          test2BookmarkedCount:
+            prog?.test2BookmarkedCount ?? loc?.test2BookmarkedCount ?? 0,
+          test3SolvedCount: prog?.test3SolvedCount ?? loc?.test3SolvedCount ?? 0,
+          test3MistakesCount:
+            prog?.test3MistakesCount ?? loc?.test3MistakesCount ?? 0,
+          test3BookmarkedCount:
+            prog?.test3BookmarkedCount ?? loc?.test3BookmarkedCount ?? 0,
           createdAtMs: prog?.createdAtMs ?? loc?.createdAtMs ?? Date.now(),
           updatedAtMs: prog?.updatedAtMs ?? loc?.updatedAtMs ?? Date.now(),
         });
@@ -1232,16 +1309,25 @@ export function subscribeToAllUserAccountsForAdmin(
             string,
             UserQuestionProgress
           >;
-          let bCount = 0;
-          Object.values(qMap).forEach((q) => {
-            if (q && q.bookmarked) bCount++;
-          });
+          const detailed = computeDetailedQuestionStats(qMap);
           progressMap.set(uid, {
             userId: uid,
             displayName: String(d.displayName || 'Студент ЭЭСиС'),
-            solvedCount: Number(d.solvedCount) || 0,
-            mistakesCount: Number(d.mistakesCount) || 0,
-            bookmarkedCount: bCount,
+            solvedCount:
+              Object.keys(qMap).length > 0
+                ? detailed.boundedSolved
+                : Number(d.solvedCount) || 0,
+            mistakesCount:
+              Object.keys(qMap).length > 0
+                ? detailed.boundedMistakes
+                : Number(d.mistakesCount) || 0,
+            bookmarkedCount: detailed.boundedBookmarked,
+            test2SolvedCount: detailed.test2SolvedCount,
+            test2MistakesCount: detailed.test2MistakesCount,
+            test2BookmarkedCount: detailed.test2BookmarkedCount,
+            test3SolvedCount: detailed.test3SolvedCount,
+            test3MistakesCount: detailed.test3MistakesCount,
+            test3BookmarkedCount: detailed.test3BookmarkedCount,
             createdAtMs: extractTimestampMs(d.createdAt),
             updatedAtMs: extractTimestampMs(d.updatedAt),
           });

@@ -20,11 +20,15 @@ import {
 
 interface AdminUsersViewProps {
   totalQuestionsCount: number;
+  test2TotalCount?: number;
+  test3TotalCount?: number;
   onEnsureSync?: () => Promise<void>;
 }
 
 export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   totalQuestionsCount,
+  test2TotalCount = 417,
+  test3TotalCount = 234,
   onEnsureSync,
 }) => {
   const [accounts, setAccounts] = useState<UserAccountRecord[]>([]);
@@ -83,10 +87,18 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
       'Имя / Никнейм',
       'Email',
       'Способ входа',
-      'Изучено вопросов (из ' + totalQuestionsCount + ')',
-      'Процент освоения (%)',
-      'Ошибок',
-      'В избранном',
+      `Тест 2: изучено (из ${test2TotalCount})`,
+      'Тест 2 (%)',
+      'Тест 2: ошибок',
+      'Тест 2: избранное',
+      `Тест 3: изучено (из ${test3TotalCount})`,
+      'Тест 3 (%)',
+      'Тест 3: ошибок',
+      'Тест 3: избранное',
+      `Всего изучено (из ${totalQuestionsCount})`,
+      'Общий процент (%)',
+      'Всего ошибок',
+      'Всего в избранном',
       'Дата регистрации',
       'Последняя активность',
       'UID пользователя',
@@ -98,13 +110,33 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     };
 
     const rows = filteredAccounts.map((acc) => {
-      const percent = Math.round((acc.solvedCount / totalQuestionsCount) * 100);
+      const t2Solved = acc.test2SolvedCount ?? 0;
+      const t2Mistakes = acc.test2MistakesCount ?? 0;
+      const t2Bookmarked = acc.test2BookmarkedCount ?? 0;
+      const t2Percent = Math.round((t2Solved / Math.max(1, test2TotalCount)) * 100);
+
+      const t3Solved = acc.test3SolvedCount ?? 0;
+      const t3Mistakes = acc.test3MistakesCount ?? 0;
+      const t3Bookmarked = acc.test3BookmarkedCount ?? 0;
+      const t3Percent = Math.round((t3Solved / Math.max(1, test3TotalCount)) * 100);
+
+      const percent = Math.round(
+        (acc.solvedCount / Math.max(1, totalQuestionsCount)) * 100
+      );
       return [
         escapeCsvCell(acc.displayName),
         escapeCsvCell(acc.email),
         escapeCsvCell(
           acc.authProvider.includes('google') ? 'Google' : 'Email / Пароль'
         ),
+        escapeCsvCell(t2Solved),
+        escapeCsvCell(`${t2Percent}%`),
+        escapeCsvCell(t2Mistakes),
+        escapeCsvCell(t2Bookmarked),
+        escapeCsvCell(t3Solved),
+        escapeCsvCell(`${t3Percent}%`),
+        escapeCsvCell(t3Mistakes),
+        escapeCsvCell(t3Bookmarked),
         escapeCsvCell(acc.solvedCount),
         escapeCsvCell(`${percent}%`),
         escapeCsvCell(acc.mistakesCount),
@@ -134,25 +166,47 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     const payload = {
       exportedAt: new Date().toISOString(),
       totalAccounts: filteredAccounts.length,
-      accounts: filteredAccounts.map((acc) => ({
-        userId: acc.userId,
-        displayName: acc.displayName,
-        email: acc.email,
-        authProvider: acc.authProvider,
-        solvedCount: acc.solvedCount,
-        totalQuestions: totalQuestionsCount,
-        progressPercent: Math.round(
-          (acc.solvedCount / totalQuestionsCount) * 100
-        ),
-        mistakesCount: acc.mistakesCount,
-        bookmarkedCount: acc.bookmarkedCount,
-        registeredAt: acc.createdAtMs
-          ? new Date(acc.createdAtMs).toISOString()
-          : null,
-        lastActiveAt: acc.updatedAtMs
-          ? new Date(acc.updatedAtMs).toISOString()
-          : null,
-      })),
+      accounts: filteredAccounts.map((acc) => {
+        const t2Solved = acc.test2SolvedCount ?? 0;
+        const t3Solved = acc.test3SolvedCount ?? 0;
+        return {
+          userId: acc.userId,
+          displayName: acc.displayName,
+          email: acc.email,
+          authProvider: acc.authProvider,
+          test2: {
+            solvedCount: t2Solved,
+            totalQuestions: test2TotalCount,
+            progressPercent: Math.round(
+              (t2Solved / Math.max(1, test2TotalCount)) * 100
+            ),
+            mistakesCount: acc.test2MistakesCount ?? 0,
+            bookmarkedCount: acc.test2BookmarkedCount ?? 0,
+          },
+          test3: {
+            solvedCount: t3Solved,
+            totalQuestions: test3TotalCount,
+            progressPercent: Math.round(
+              (t3Solved / Math.max(1, test3TotalCount)) * 100
+            ),
+            mistakesCount: acc.test3MistakesCount ?? 0,
+            bookmarkedCount: acc.test3BookmarkedCount ?? 0,
+          },
+          solvedCount: acc.solvedCount,
+          totalQuestions: totalQuestionsCount,
+          progressPercent: Math.round(
+            (acc.solvedCount / Math.max(1, totalQuestionsCount)) * 100
+          ),
+          mistakesCount: acc.mistakesCount,
+          bookmarkedCount: acc.bookmarkedCount,
+          registeredAt: acc.createdAtMs
+            ? new Date(acc.createdAtMs).toISOString()
+            : null,
+          lastActiveAt: acc.updatedAtMs
+            ? new Date(acc.updatedAtMs).toISOString()
+            : null,
+        };
+      }),
     };
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -274,18 +328,32 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <th className="py-3.5 px-4">Пользователь</th>
-                  <th className="py-3.5 px-4">E-mail (Почта)</th>
-                  <th className="py-3.5 px-4">Вход</th>
-                  <th className="py-3.5 px-4">Прогресс (из {totalQuestionsCount})</th>
-                  <th className="py-3.5 px-4">Ошибки / Избранное</th>
-                  <th className="py-3.5 px-4">Последняя активность</th>
+                  <th className="py-3.5 px-4">E-mail / Вход</th>
+                  <th className="py-3.5 px-4">Тест 2 (из {test2TotalCount})</th>
+                  <th className="py-3.5 px-4">Тест 3 (из {test3TotalCount})</th>
+                  <th className="py-3.5 px-4">Всего (из {totalQuestionsCount})</th>
+                  <th className="py-3.5 px-4">Активность</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs sm:text-sm">
                 {filteredAccounts.map((acc) => {
                   const pct = Math.round(
-                    (acc.solvedCount / totalQuestionsCount) * 100
+                    (acc.solvedCount / Math.max(1, totalQuestionsCount)) * 100
                   );
+                  const t2Solved = acc.test2SolvedCount ?? 0;
+                  const t2Mistakes = acc.test2MistakesCount ?? 0;
+                  const t2Bookmarked = acc.test2BookmarkedCount ?? 0;
+                  const pct2 = Math.round(
+                    (t2Solved / Math.max(1, test2TotalCount)) * 100
+                  );
+
+                  const t3Solved = acc.test3SolvedCount ?? 0;
+                  const t3Mistakes = acc.test3MistakesCount ?? 0;
+                  const t3Bookmarked = acc.test3BookmarkedCount ?? 0;
+                  const pct3 = Math.round(
+                    (t3Solved / Math.max(1, test3TotalCount)) * 100
+                  );
+
                   return (
                     <tr
                       key={acc.userId}
@@ -295,24 +363,92 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                         <div className="font-bold text-slate-900 dark:text-slate-100">
                           {acc.displayName}
                         </div>
-                        <div className="text-[11px] font-mono text-slate-400 truncate max-w-[180px]">
+                        <div className="text-[11px] font-mono text-slate-400 truncate max-w-[160px]">
                           ID: {acc.userId}
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 font-mono text-xs sm:text-sm text-blue-600 dark:text-blue-400 font-medium">
-                        {acc.email}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-xs text-slate-600 dark:text-slate-300">
-                        {acc.authProvider.includes('google')
-                          ? 'Google'
-                          : 'Email / Пароль'}
+                      <td className="py-3.5 px-4">
+                        <div className="font-mono text-xs sm:text-sm text-blue-600 dark:text-blue-400 font-medium">
+                          {acc.email}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {acc.authProvider.includes('google')
+                            ? 'Google'
+                            : 'Email / Пароль'}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                        <div className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {t2Solved}
+                          </span>
+                          <span className="text-xs text-slate-400 font-mono">
+                            ({pct2}%)
+                          </span>
+                        </div>
+                        <div className="w-24 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden mt-1">
+                          <div
+                            className="bg-emerald-500 h-full"
+                            style={{ width: `${Math.min(100, pct2)}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center gap-2.5 mt-1.5 font-mono text-[11px]">
+                          <span
+                            className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400"
+                            title="Ошибок в Тесте 2"
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            {t2Mistakes}
+                          </span>
+                          <span
+                            className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400"
+                            title="В избранном в Тесте 2"
+                          >
+                            <Bookmark className="w-3 h-3" />
+                            {t2Bookmarked}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                          <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {t3Solved}
+                          </span>
+                          <span className="text-xs text-slate-400 font-mono">
+                            ({pct3}%)
+                          </span>
+                        </div>
+                        <div className="w-24 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden mt-1">
+                          <div
+                            className="bg-blue-500 h-full"
+                            style={{ width: `${Math.min(100, pct3)}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center gap-2.5 mt-1.5 font-mono text-[11px]">
+                          <span
+                            className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400"
+                            title="Ошибок в Тесте 3"
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            {t3Mistakes}
+                          </span>
+                          <span
+                            className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400"
+                            title="В избранном в Тесте 3"
+                          >
+                            <Bookmark className="w-3 h-3" />
+                            {t3Bookmarked}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-1.5">
                           <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                             {acc.solvedCount}
                           </span>
@@ -320,28 +456,25 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                             ({pct}%)
                           </span>
                         </div>
-                        <div className="w-28 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden mt-1">
+                        <div className="w-24 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden mt-1">
                           <div
-                            className="bg-emerald-500 h-full"
+                            className="bg-slate-600 dark:bg-slate-300 h-full"
                             style={{ width: `${Math.min(100, pct)}%` }}
                           />
                         </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 font-mono text-xs">
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2.5 mt-1.5 font-mono text-[11px]">
                           <span
                             className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400"
-                            title="Ошибок"
+                            title="Всего ошибок"
                           >
-                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <AlertTriangle className="w-3 h-3" />
                             {acc.mistakesCount}
                           </span>
                           <span
                             className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400"
-                            title="В избранном"
+                            title="Всего в избранном"
                           >
-                            <Bookmark className="w-3.5 h-3.5" />
+                            <Bookmark className="w-3 h-3" />
                             {acc.bookmarkedCount}
                           </span>
                         </div>

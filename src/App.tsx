@@ -2541,6 +2541,8 @@ export default function App() {
           {activeTab === 'admin_users' && isUserAdmin(currentUser) && (
             <AdminUsersView
               totalQuestionsCount={ALL_QUESTIONS.length}
+              test2TotalCount={TEST2_QUESTIONS.length}
+              test3TotalCount={TEST3_QUESTIONS.length}
               onEnsureSync={async () => {
                 await handleForceCloudSync();
               }}

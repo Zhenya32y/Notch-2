@@ -5,7 +5,8 @@ import {
 } from './firebase';
 
 export const TELEGRAM_BOT_TOKEN =
-  '8840715412:AAGY9Q4akcFltFzQL3zqMprURRy-238GRCY';
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_TELEGRAM_BOT_TOKEN) ||
+  '';
 
 // Once discovered/configured, you can also list permanent fallback admin chat IDs here
 const DEFAULT_ADMIN_CHAT_IDS: string[] = [];

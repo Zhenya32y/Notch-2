@@ -66,6 +66,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const [activeTab, setActiveTab] = useState<'new' | 'list'>('new');
 
   // Form state
+  const [testPart, setTestPart] = useState<'2' | '3'>('2');
   const [category, setCategory] =
     useState<SupportTicketCategory>('question_issue');
   const [questionRef, setQuestionRef] = useState<string>(initialQuestionRef);
@@ -162,6 +163,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
         sendSupportMessageToTelegram({
           displayName: trimmedName,
           contactInfo: trimmedContact,
+          testPart,
           category,
           questionRef: questionRef.trim(),
           message: trimmedMsg,
@@ -170,6 +172,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
           user: currentUser,
           displayName: trimmedName,
           contactInfo: trimmedContact,
+          testPart,
           category,
           questionRef: questionRef.trim(),
           message: trimmedMsg,
@@ -531,6 +534,32 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
+                {/* Test Part Selection */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Выберите тест *
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(['2', '3'] as const).map((part) => {
+                      const active = testPart === part;
+                      return (
+                        <button
+                          key={part}
+                          type="button"
+                          onClick={() => setTestPart(part)}
+                          className={`py-2.5 px-4 rounded-xl border text-center font-bold text-xs sm:text-sm transition-all cursor-pointer ${
+                            active
+                              ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                          }`}
+                        >
+                          Тест {part} {part === '3' ? '(Конструкции ВЛ)' : '(ЭЭСиС)'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Category Selection */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -744,11 +773,14 @@ export const SupportModal: React.FC<SupportModalProps> = ({
 
                       {/* Sender meta */}
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="inline-flex items-center gap-1">
+                        <span className="inline-flex items-center gap-1.5">
                           <UserIcon className="w-3.5 h-3.5" />
                           <strong className="text-slate-700 dark:text-slate-300">
                             {t.displayName}
                           </strong>
+                          <span className="px-1.5 py-0.2 rounded font-bold text-[10px] bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300">
+                            Тест {t.testPart || '2'}
+                          </span>
                         </span>
                         <span>Контакт: {t.contactInfo}</span>
                       </div>

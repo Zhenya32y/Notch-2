@@ -1357,6 +1357,7 @@ export interface SupportTicketRecord {
   userId: string;
   displayName: string;
   contactInfo: string;
+  testPart?: '2' | '3';
   category: SupportTicketCategory;
   questionRef: string;
   message: string;
@@ -1391,6 +1392,7 @@ export async function createSupportTicket(params: {
   user: User | null;
   displayName?: string;
   contactInfo: string;
+  testPart: '2' | '3';
   category: SupportTicketCategory;
   questionRef?: string;
   message: string;
@@ -1431,6 +1433,7 @@ export async function createSupportTicket(params: {
     userId: cleanUserId,
     displayName: cleanDisplayName,
     contactInfo: cleanContact,
+    testPart: params.testPart === '3' ? '3' : '2',
     category: cleanCategory,
     questionRef: cleanQuestionRef,
     message: cleanMessage,
@@ -1459,6 +1462,7 @@ export async function createSupportTicket(params: {
         userId: params.user.uid,
         displayName: cleanDisplayName,
         contactInfo: cleanContact,
+        testPart: params.testPart === '3' ? '3' : '2',
         category: cleanCategory,
         questionRef: cleanQuestionRef,
         message: cleanMessage,

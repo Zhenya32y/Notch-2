@@ -211,6 +211,7 @@ export async function sendTelegramTestMessage(
 export async function sendSupportMessageToTelegram(params: {
   displayName: string;
   contactInfo: string;
+  testPart: '2' | '3';
   category: SupportTicketCategory;
   questionRef?: string;
   message: string;
@@ -240,8 +241,9 @@ export async function sendSupportMessageToTelegram(params: {
   const categoryTitle =
     CATEGORY_TITLES[params.category] || CATEGORY_TITLES.question_issue;
   const lines = [
-    '📩 Новое обращение с сайта Тренажёра ЭЭСиС',
+    '📩 Новое обращение с сайта Тренажёра',
     '',
+    `📚 Раздел: Тест ${params.testPart}`,
     `📌 Тема: ${categoryTitle}`,
     ...(params.questionRef
       ? [`🔢 Вопрос: № ${params.questionRef.trim()}`]

@@ -9,7 +9,7 @@ export const TELEGRAM_BOT_TOKEN =
   '8840715412:AAGY9Q4akcFltFzQL3zqMprURRy-238GRCY';
 
 // Once discovered/configured, you can also list permanent fallback admin chat IDs here
-const DEFAULT_ADMIN_CHAT_IDS: string[] = [];
+const DEFAULT_ADMIN_CHAT_IDS: string[] = ['535919638'];
 
 const STORAGE_TG_CHAT_IDS_KEY = 'eesis_tg_chat_ids_v1';
 const STORAGE_TG_BOT_INFO_KEY = 'eesis_tg_bot_info_v1';

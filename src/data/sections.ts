@@ -31,7 +31,7 @@ export const SECTIONS: SectionInfo[] = [
 
 export const TEST3_SECTIONS: SectionInfo[] = [
   { id: 101, testPart: 3, title: 'Основы воздушных линий: устройство, пролёты и габариты', questionCount: 17, shortTag: 'Основы ВЛ и габариты' },
-  { id: 102, testPart: 3, title: 'Провода ВЛ: маркировка, расщепление и транспозиция фаз', questionCount: 20, shortTag: 'Провода АС, СИП, транспозиция' },
+  { id: 102, testPart: 3, title: 'Провода ВЛ: маркировка, расщепление и транспозиция фаз', questionCount: 19, shortTag: 'Провода АС, СИП, транспозиция' },
   { id: 103, testPart: 3, title: 'Компактные и высокотемпературные провода', questionCount: 40, shortTag: 'Компактные и ВТ-провода' },
   { id: 104, testPart: 3, title: 'Грозозащитные тросы', questionCount: 8, shortTag: 'Грозозащитные тросы' },
   { id: 105, testPart: 3, title: 'Изоляторы, подвески и линейная арматура', questionCount: 24, shortTag: 'Изоляторы и арматура' },

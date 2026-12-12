@@ -2533,7 +2533,7 @@ export default function App() {
                         Только вопросы без ИИ ({test3NonAiQuestions.length} вопр.)
                       </h2>
                       <p className="text-sm text-slate-600 dark:text-slate-400">
-                        Только 75 исходных вопросов базы без заданий, сгенерированных ИИ — удобно для быстрой отработки основного костяка.
+                        Только {test3NonAiQuestions.length} исходных вопросов базы без заданий, сгенерированных ИИ — удобно для быстрой отработки основного костяка.
                       </p>
                     </div>
                     <button

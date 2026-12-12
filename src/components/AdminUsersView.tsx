@@ -28,7 +28,7 @@ interface AdminUsersViewProps {
 export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   totalQuestionsCount,
   test2TotalCount = 417,
-  test3TotalCount = 234,
+  test3TotalCount = 233,
   onEnsureSync,
 }) => {
   const [accounts, setAccounts] = useState<UserAccountRecord[]>([]);

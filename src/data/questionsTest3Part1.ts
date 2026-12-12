@@ -301,7 +301,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     explanation: 'Горизонтальная составляющая тяжения одинакова вдоль пролёта. Вертикальная составляющая равна нулю в нижней точке и увеличивается к местам подвеса, поэтому там модуль тяжения максимален.',
   },
 
-  // РАЗДЕЛ 102 (Тема 2 Теста 3): Провода ВЛ: маркировка, расщепление и транспозиция фаз (№ 18–37)
+  // РАЗДЕЛ 102 (Тема 2 Теста 3): Провода ВЛ: маркировка, расщепление и транспозиция фаз (19 вопросов)
   {
     id: 't3_18',
     testPart: 3,
@@ -323,30 +323,10 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     explanation: 'В маркировке АС первое число относится к алюминию, второе — к стали. 43 означает номинальное сечение стальной части в мм².',
   },
   {
-    id: 't3_19',
-    testPart: 3,
-    sectionId: 102,
-    numberInSection: 2,
-    text: 'В марке провода АС 330/43 число 43 обозначает:',
-    type: 'single',
-    options: [
-      { id: '1', text: 'Диаметр алюминиевой части провода' },
-      { id: '2', text: 'Сечение стальной части провода' },
-      { id: '3', text: 'Сечение алюминиевой части провода' },
-      { id: '4', text: 'Диаметр стальной части провода' },
-      { id: '5', text: 'Сечение провода' },
-      { id: '6', text: 'Диаметр провода' },
-    ],
-    correctAnswers: ['2'],
-    sourceType: 'lecture',
-    sourceRef: 'Платонова, Шведов, с. 13',
-    explanation: 'Это та же расшифровка: 43 — сечение стальной части, не диаметр и не суммарное сечение.',
-  },
-  {
     id: 't3_20',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 3,
+    numberInSection: 2,
     text: 'Выберите провод марки АС усиленной конструкции (усиленного исполнения):',
     type: 'multiple',
     options: [
@@ -365,7 +345,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_21',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 4,
+    numberInSection: 3,
     text: 'Укажите стандартное значение поперечного сечения алюминиевой части провода марки АС 240/32:',
     type: 'single',
     options: [
@@ -384,7 +364,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_22',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 5,
+    numberInSection: 4,
     text: 'При сравнении АС 70/11 и АС 240/32 во сколько раз различаются номинальные площади алюминиевых частей, если большее значение разделить на меньшее?',
     type: 'single',
     options: [
@@ -402,7 +382,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_23',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 6,
+    numberInSection: 5,
     text: 'Почему в типовом сталеалюминиевом проводе основным токопроводящим материалом служит алюминий, а не сталь?',
     type: 'single',
     options: [
@@ -420,7 +400,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_24',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 7,
+    numberInSection: 6,
     text: 'Какие утверждения о сталеалюминиевом проводе верны?',
     type: 'multiple',
     options: [
@@ -438,7 +418,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_25',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 8,
+    numberInSection: 7,
     text: 'На рисунке показано поперечное сечение провода АС. Чем различаются функции отмеченных зон А и Б?',
     type: 'single',
     options: [
@@ -458,7 +438,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_26',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 9,
+    numberInSection: 8,
     text: 'На рисунке приведено поперечное сечение провода АС с наполнителем. Цифрой 2 обозначено:',
     type: 'single',
     options: [
@@ -478,7 +458,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_27',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 10,
+    numberInSection: 9,
     text: 'Что обозначено на рисунке Б (Провод АС с наполнителем) под номером 1?',
     type: 'input',
     options: [],
@@ -498,7 +478,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_28',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 11,
+    numberInSection: 10,
     text: 'Что обозначено на рисунке Б (Провод АС с наполнителем) под номером 3?',
     type: 'input',
     options: [],
@@ -513,7 +493,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_29',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 12,
+    numberInSection: 11,
     text: 'На линии каждая из трёх фаз выполнена четырьмя проводами. Сколько фазных проводов подвешено в одной трёхфазной цепи, если тросы не считать?',
     type: 'single',
     options: [
@@ -531,7 +511,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_30',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 13,
+    numberInSection: 12,
     text: 'Что отличает расщепление фаз от сооружения второй цепи?',
     type: 'single',
     options: [
@@ -549,7 +529,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_31',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 14,
+    numberInSection: 13,
     text: 'Ток вырос в 1,5 раза. Во сколько раз увеличатся нагрузочные потери мощности, если сопротивление считать неизменным?',
     type: 'single',
     options: [
@@ -567,7 +547,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_32',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 15,
+    numberInSection: 14,
     text: 'Расщепление проводов фаз ВЛ начинают проводить с номинального напряжения:',
     type: 'single',
     options: [
@@ -591,7 +571,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_33',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 16,
+    numberInSection: 15,
     text: 'Расщепление проводов фаз ВЛ производят для:',
     type: 'single',
     options: [
@@ -610,7 +590,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_34',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 17,
+    numberInSection: 16,
     text: 'Какое свойство ограничивает применение СИП-4 там, где провод должен воспринимать значительное продольное натяжение?',
     type: 'single',
     options: [
@@ -628,7 +608,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_35',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 18,
+    numberInSection: 17,
     text: 'Зачем на воздушной линии с несимметричным расположением фаз выполняют транспозицию?',
     type: 'single',
     options: [
@@ -646,7 +626,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_36',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 19,
+    numberInSection: 18,
     text: 'Какой порядок фаз на трёх участках равной длины соответствует полному циклу транспозиции? Буквы в каждой тройке обозначают фазы слева направо.',
     type: 'single',
     options: [
@@ -664,7 +644,7 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
     id: 't3_37',
     testPart: 3,
     sectionId: 102,
-    numberInSection: 20,
+    numberInSection: 19,
     text: 'Вместо одного провода каждой фазы поставили несколько одинаковых параллельных проводов того же сечения. Межфазные расстояния между центрами пучков не меняются. Какие изменения параметров фазы даёт расщепление в учебной модели?',
     type: 'multiple',
     options: [
@@ -1870,12 +1850,12 @@ export const QUESTIONS_TEST3_PART_1: QuestionItem[] = [
       { id: '6', text: 'Натяжная гирлянда' },
       { id: '7', text: 'Утяжелитель' },
     ],
-    correctAnswers: ['6'],
+    correctAnswers: ['2'],
     figure: '/assets/test3/img_obj41.png',
     figureCaption: 'Изолирующая подвеска с закреплением провода',
     sourceType: 'lecture',
     sourceRef: 'Платонова, Шведов, с. 28–30, 40, рис. 5.15',
-    explanation: 'Гирлянда расположена вдоль направления натяжения; слева показано закрепление провода. Нужен более точный вариант «Натяжная гирлянда», а не общее «Изолирующая гирлянда».',
+    explanation: 'Верный ответ — «Поддерживающая гирлянда».',
   },
   {
     id: 't3_102',

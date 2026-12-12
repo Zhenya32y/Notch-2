@@ -12,7 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { QuestionItem, UserQuestionProgress } from '../types/quiz';
-import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from '../data/sections';
+import { SECTIONS, TEST3_SECTIONS, TEST3_V2_SECTIONS, ALL_SECTIONS } from '../data/sections';
 import {
   formatQuestionNumber,
   isQuestionAiGenerated,
@@ -77,7 +77,11 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       if (selectedSectionId !== 0 && item.sectionId !== selectedSectionId) {
         return false;
       }
-      if (onlyWithFigures && !item.figure) {
+      if (
+        onlyWithFigures &&
+        !item.figure &&
+        !item.options.some((opt) => Boolean(opt.image))
+      ) {
         return false;
       }
       if (onlyNotInLecture && !isQuestionNotInLecture(item)) {
@@ -177,10 +181,17 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="Тест 3 (10 разделов)">
+                <optgroup label="Тест 3 · 1 вар. (10 разделов)">
                   {TEST3_SECTIONS.map((sec) => (
                     <option key={sec.id} value={sec.id}>
-                      Т3 · {sec.id - 100}. {sec.shortTag} ({sec.questionCount})
+                      Т3(1) · {sec.id - 100}. {sec.shortTag} ({sec.questionCount})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Тест 3 · 2 вар. (5 разделов)">
+                  {TEST3_V2_SECTIONS.map((sec) => (
+                    <option key={sec.id} value={sec.id}>
+                      Т3(2) · {sec.id - 200}. {sec.shortTag} ({sec.questionCount})
                     </option>
                   ))}
                 </optgroup>
@@ -241,8 +252,16 @@ export const SearchModal: React.FC<SearchModalProps> = ({
             displayedResults.map((q) => {
               const sec = ALL_SECTIONS.find((s) => s.id === q.sectionId);
               const isBookmarked = Boolean(progressMap[q.id]?.bookmarked);
-              const isTest3 = q.testPart === 3 || q.id.startsWith('t3_');
-              const displaySecId = q.sectionId > 100 ? q.sectionId - 100 : q.sectionId;
+              const isTest3V2 =
+                q.testPart === 4 || q.id.startsWith('t3_v2_') || q.sectionId > 200;
+              const isTest3 =
+                !isTest3V2 && (q.testPart === 3 || q.id.startsWith('t3_'));
+              const displaySecId =
+                q.sectionId > 200
+                  ? q.sectionId - 200
+                  : q.sectionId > 100
+                  ? q.sectionId - 100
+                  : q.sectionId;
 
               return (
                 <div
@@ -257,7 +276,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       </span>
                       <span>·</span>
                       <span>
-                        {isTest3 ? 'Т3 · ' : 'Т2 · '}Раздел {displaySecId} ({sec?.shortTag})
+                        {isTest3V2 ? 'Т3 (2 вар.) · ' : isTest3 ? 'Т3 (1 вар.) · ' : 'Т2 · '}Раздел {displaySecId} ({sec?.shortTag})
                       </span>
                       <span>·</span>
                       <span>{q.sourceRef}</span>
@@ -382,7 +401,13 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       })}
                     </div>
                   ) : (
-                    <div className="space-y-1.5 text-xs sm:text-sm">
+                    <div
+                      className={
+                        q.options.some((o) => Boolean(o.image))
+                          ? 'grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm'
+                          : 'space-y-1.5 text-xs sm:text-sm'
+                      }
+                    >
                       {q.options.map((opt) => {
                         const isRight = q.correctAnswers.includes(opt.id);
                         const orderPos =
@@ -392,23 +417,34 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                         return (
                           <div
                             key={opt.id}
-                            className={`px-3 py-2 rounded-lg border flex items-start justify-between gap-2 ${
+                            className={`px-3 py-2 rounded-lg border flex flex-col gap-1.5 ${
                               isRight
                                 ? 'bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-medium text-slate-900 dark:text-slate-100'
                                 : 'border-slate-200/60 dark:border-slate-800 text-slate-500 dark:text-slate-400'
                             }`}
                           >
-                            <div>
-                              <span className="font-mono font-bold mr-1.5">
-                                {opt.id})
-                              </span>
-                              {opt.text}
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <span className="font-mono font-bold mr-1.5">
+                                  {opt.id})
+                                </span>
+                                {!opt.image && opt.text}
+                              </div>
+                              {isRight && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  {orderPos ? `Место ${orderPos}` : 'Верно'}
+                                </span>
+                              )}
                             </div>
-                            {isRight && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                {orderPos ? `Место ${orderPos}` : 'Верно'}
-                              </span>
+                            {opt.image && (
+                              <div className="bg-white rounded p-1.5 border border-slate-200/70 flex justify-center">
+                                <img
+                                  src={opt.image}
+                                  alt={opt.text}
+                                  className="max-h-36 w-auto object-contain"
+                                />
+                              </div>
                             )}
                           </div>
                         );

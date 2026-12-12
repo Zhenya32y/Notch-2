@@ -42,5 +42,17 @@ export const TEST3_SECTIONS: SectionInfo[] = [
   { id: 110, testPart: 3, title: 'Электрические параметры линий, схемы замещения и трансформаторы', questionCount: 10, shortTag: 'Параметры ЛЭП и схемы' },
 ];
 
-export const ALL_SECTIONS: SectionInfo[] = [...SECTIONS, ...TEST3_SECTIONS];
+export const TEST3_V2_SECTIONS: SectionInfo[] = [
+  { id: 201, testPart: 4, title: 'Основы воздушных линий: определения, габарит и пролёт', questionCount: 7, shortTag: 'Основы ВЛ и габариты' },
+  { id: 202, testPart: 4, title: 'Опоры ВЛ: типы, схемы проводов, траверсы и фундаменты', questionCount: 19, shortTag: 'Опоры и траверсы ВЛ' },
+  { id: 203, testPart: 4, title: 'Провода ВЛ, марки АС и расщепление фаз', questionCount: 21, shortTag: 'Провода АС и расщепление' },
+  { id: 204, testPart: 4, title: 'Грозозащитные тросы, изоляторы и транспозиция', questionCount: 3, shortTag: 'Тросы, изоляторы, транспозиция' },
+  { id: 205, testPart: 4, title: 'Силовые кабели: конструкции, изоляция и элементы по рисункам', questionCount: 12, shortTag: 'Кабели и конструкции' },
+];
+
+export const ALL_SECTIONS: SectionInfo[] = [
+  ...SECTIONS,
+  ...TEST3_SECTIONS,
+  ...TEST3_V2_SECTIONS,
+];
 

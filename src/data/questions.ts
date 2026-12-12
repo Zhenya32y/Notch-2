@@ -4,7 +4,8 @@ import { QUESTIONS_PART_2 } from './questionsPart2';
 import { QUESTIONS_PART_3 } from './questionsPart3';
 import { QUESTIONS_TEST3_PART_1 } from './questionsTest3Part1';
 import { QUESTIONS_TEST3_PART_2 } from './questionsTest3Part2';
-import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from './sections';
+import { QUESTIONS_TEST3_VAR2 } from './questionsTest3Var2';
+import { SECTIONS, TEST3_SECTIONS, TEST3_V2_SECTIONS, ALL_SECTIONS } from './sections';
 
 export const TEST2_QUESTIONS: QuestionItem[] = [
   ...QUESTIONS_PART_1,
@@ -17,9 +18,12 @@ export const TEST3_QUESTIONS: QuestionItem[] = [
   ...QUESTIONS_TEST3_PART_2,
 ];
 
+export const TEST3_V2_QUESTIONS: QuestionItem[] = QUESTIONS_TEST3_VAR2;
+
 export const ALL_QUESTIONS: QuestionItem[] = [
   ...TEST2_QUESTIONS,
   ...TEST3_QUESTIONS,
+  ...TEST3_V2_QUESTIONS,
 ];
 
 export const QUESTIONS_BY_ID: Record<string, QuestionItem> = Object.fromEntries(
@@ -29,6 +33,16 @@ export const QUESTIONS_BY_ID: Record<string, QuestionItem> = Object.fromEntries(
 export function formatQuestionNumber(
   question: Pick<QuestionItem, 'id' | 'sectionId' | 'numberInSection' | 'testPart'>
 ): string {
+  if (
+    question.testPart === 4 ||
+    question.id.startsWith('t3_v2_') ||
+    question.sectionId > 200
+  ) {
+    const rawNum = question.id.startsWith('t3_v2_')
+      ? question.id.replace('t3_v2_', '')
+      : String(question.numberInSection);
+    return `В2.${rawNum}`;
+  }
   if (
     question.testPart === 3 ||
     question.id.startsWith('t3_') ||
@@ -110,13 +124,19 @@ export function getQuestionsBySection(sectionId: number): QuestionItem[] {
  * Generates a test consisting of random questions from each section of the selected test part.
  */
 export function generateRandomTestAcrossSections(options?: {
-  testPart?: 2 | 3;
+  testPart?: 2 | 3 | 4;
   questionsPerSection?: number;
   shuffleOrder?: boolean;
   prioritizeUnlearnedIds?: Set<string>;
 }): QuestionItem[] {
-  const perSection = options?.questionsPerSection ?? 1;
-  const targetSections = options?.testPart === 3 ? TEST3_SECTIONS : SECTIONS;
+  const perSection =
+    options?.questionsPerSection ?? (options?.testPart === 4 ? 2 : 1);
+  const targetSections =
+    options?.testPart === 4
+      ? TEST3_V2_SECTIONS
+      : options?.testPart === 3
+      ? TEST3_SECTIONS
+      : SECTIONS;
   const selected: QuestionItem[] = [];
 
   for (const sec of targetSections) {
@@ -169,7 +189,7 @@ export function getPenaltyQuestions(
     return sameSection.slice(0, count);
   }
 
-  const targetPart = sectionId >= 100 ? 3 : 2;
+  const targetPart = sectionId >= 200 ? 4 : sectionId >= 100 ? 3 : 2;
   const nearbySections = ALL_QUESTIONS.filter(
     (q) =>
       (q.testPart ?? 2) === targetPart &&
@@ -283,6 +303,11 @@ const SECTION_MEMORY_RULES: Record<number, string> = {
   108: 'Сшитый полиэтилен (СПЭ, XLPE) выдерживает длительную температуру жилы до +90 °C (при КЗ до +250 °C). Броня (Б — две стальные ленты, К — круглые оцинкованные проволоки) выбирается по механическим и растягивающим нагрузкам.',
   109: 'Концевые муфты разделывают кабель для подключения к РУ/ВЛ (с выравниванием электрического поля); соединительные — сращивают строительные длины (особенно критичен экран/броня в 1-фазных кабелях с транспозицией экранов).',
   110: 'Схема замещения ЛЭП (П-образная): продольно R + jX, поперечно в начале и конце по (G + jB)/2. Для коротких ЛЭП до 35–110 кВ емкостной проводимостью B и активной проводимостью утечки G часто пренебрегают.',
+  201: 'ВЛ — линии электропередачи с проводами на открытом воздухе, изолированными атмосферным воздухом. Габарит ВЛ — от земли до нижней точки провиса проводов; пролёт — расстояние между соседними опорами.',
+  202: 'Опоры бывают свободностоящие (на фундаментах) и на оттяжках; одноцепные (треугольник), двухцепные (бочка) и многоцепные; портальные, промежуточные (основные) и специальные (угловые, ответвительные, транспозиционные).',
+  203: 'Отечественные неизолированные провода ВЛ — сталеалюминиевые (АС A/B: A — алюминий для проводимости, B — сталь для прочности). Нормальная конструкция: Al/Fe ≈ 6:1. Расщепление фаз: 330 кВ (2), 500 кВ (3), 750 кВ (4–5).',
+  204: 'Грозотросы защищают провода от атмосферных перенапряжений; изоляторы изолируют фазы от траверс и крепят провода; транспозиция выравнивает реактивные сопротивления фаз.',
+  205: 'Кабели СПЭ (XLPE) имеют гладкую белую экструдированную изоляцию и медный проволочный экран; кабели БМИ (10 и 35 кВ) — пропитанную бумажную изоляцию, свинцовую оболочку и ленточную стальную броню.',
 };
 
 export function analyzeMistake(
@@ -292,7 +317,11 @@ export function analyzeMistake(
   const isCorrect = checkAnswerCorrectness(question, userAnswers);
   const sectionObj = ALL_SECTIONS.find((s) => s.id === question.sectionId);
   const displaySecId =
-    sectionObj && sectionObj.id > 100 ? sectionObj.id - 100 : question.sectionId;
+    sectionObj && sectionObj.id > 200
+      ? sectionObj.id - 200
+      : sectionObj && sectionObj.id > 100
+      ? sectionObj.id - 100
+      : question.sectionId;
   const sectionTitle = sectionObj
     ? `Раздел ${displaySecId}. ${sectionObj.title}`
     : `Раздел ${displaySecId}`;

@@ -6,12 +6,13 @@ export interface QuestionOption {
   id: string; // 'а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'к', 'л', 'м', 'н', 'о' or '1', '2', ...
   text: string;
   formula?: boolean;
+  image?: string;
 }
 
 export interface QuestionItem {
-  id: string; // e.g., '1.1', '13.1', or 't3_1'
-  testPart?: 2 | 3;
-  sectionId: number; // 1 to 26 (Test 2) or 101 to 110 (Test 3)
+  id: string; // e.g., '1.1', '13.1', 't3_1', or 't3_v2_1'
+  testPart?: 2 | 3 | 4;
+  sectionId: number; // 1 to 26 (Test 2), 101 to 110 (Test 3 v1), or 201 to 205 (Test 3 v2)
   numberInSection: number;
   text: string;
   type: QuestionType;
@@ -32,7 +33,7 @@ export interface QuestionItem {
 
 export interface SectionInfo {
   id: number;
-  testPart?: 2 | 3;
+  testPart?: 2 | 3 | 4;
   title: string;
   questionCount: number;
   shortTag: string;

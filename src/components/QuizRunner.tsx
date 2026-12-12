@@ -855,9 +855,12 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 type="button"
                 onClick={() =>
                   onOpenSupport(
-                    currentQuestion.testPart === 3 ||
-                      currentQuestion.id.startsWith('t3_')
-                      ? `Тест 3 · ${formatQuestionNumber(currentQuestion)}`
+                    currentQuestion.testPart === 4 ||
+                      currentQuestion.id.startsWith('t3_v2_')
+                      ? `Тест 3 (2 вар.) · ${formatQuestionNumber(currentQuestion)}`
+                      : currentQuestion.testPart === 3 ||
+                        currentQuestion.id.startsWith('t3_')
+                      ? `Тест 3 (1 вар.) · ${formatQuestionNumber(currentQuestion)}`
                       : currentQuestion.id
                   )
                 }
@@ -1203,7 +1206,13 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </div>
         ) : (
           /* Single or Multiple Choice Options */
-          <div className="grid grid-cols-1 gap-2.5">
+          <div
+            className={`grid gap-2.5 ${
+              displayedOptions.some((o) => Boolean(o.image))
+                ? 'grid-cols-1 sm:grid-cols-2'
+                : 'grid-cols-1'
+            }`}
+          >
             {displayedOptions.map((opt, idx) => {
               const isSelected = draftSelection.includes(opt.id);
               const isSubmitted = Boolean(currentAnswerState?.submitted);
@@ -1253,6 +1262,60 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 optionStyle =
                   'bg-blue-50/70 dark:bg-blue-950/40 border-blue-600 dark:border-blue-500';
                 badgeStyle = 'bg-blue-600 text-white border-blue-600';
+              }
+
+              if (opt.image) {
+                return (
+                  <div
+                    key={opt.id}
+                    role="button"
+                    tabIndex={isSubmitted ? -1 : 0}
+                    onClick={() => !isSubmitted && handleSelectOption(opt.id)}
+                    onKeyDown={(e) => {
+                      if (!isSubmitted && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        handleSelectOption(opt.id);
+                      }
+                    }}
+                    className={`w-full text-left p-3 sm:p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2.5 ${
+                      isSubmitted ? 'cursor-default' : 'cursor-pointer'
+                    } ${optionStyle}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 border transition-colors ${badgeStyle}`}
+                        >
+                          {idx + 1}
+                        </span>
+                        {statusLabel}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setZoomedFigure({
+                            src: opt.image!,
+                            caption: `Вариант ${idx + 1} · Вопрос ${formatQuestionNumber(currentQuestion)}`,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors cursor-pointer"
+                        title="Увеличить рисунок варианта"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                        <span>Увеличить</span>
+                      </button>
+                    </div>
+
+                    <div className="bg-white rounded-lg p-2 border border-slate-200/80 flex items-center justify-center min-h-[160px] max-h-60 overflow-hidden">
+                      <img
+                        src={opt.image}
+                        alt={opt.text || `Вариант ${idx + 1}`}
+                        className="max-h-56 w-auto max-w-full object-contain"
+                      />
+                    </div>
+                  </div>
+                );
               }
 
               return (

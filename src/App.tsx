@@ -34,6 +34,7 @@ import {
   ALL_QUESTIONS,
   TEST2_QUESTIONS,
   TEST3_QUESTIONS,
+  TEST3_V2_QUESTIONS,
   EXAM_TICKETS,
   QUESTIONS_BY_ID,
   formatQuestionNumber,
@@ -42,7 +43,24 @@ import {
   isQuestionAiGenerated,
   isQuestionNotInLecture,
 } from './data/questions';
-import { SECTIONS, TEST3_SECTIONS, ALL_SECTIONS } from './data/sections';
+import {
+  SECTIONS,
+  TEST3_SECTIONS,
+  TEST3_V2_SECTIONS,
+  ALL_SECTIONS,
+} from './data/sections';
+
+function getDisplaySectionId(sectionId: number): number {
+  if (sectionId > 200) return sectionId - 200;
+  if (sectionId > 100) return sectionId - 100;
+  return sectionId;
+}
+
+function getTestPartLabel(part: 2 | 3 | 4): string {
+  if (part === 2) return 'Тест 2';
+  if (part === 3) return 'Тест 3 · 1 вар.';
+  return 'Тест 3 · 2 вар.';
+}
 import {
   QuizRunner,
   QuizSessionConfig,
@@ -146,7 +164,7 @@ export default function App() {
     number | null
   >(null);
 
-  const [selectedTestPart, setSelectedTestPart] = useState<2 | 3>(2);
+  const [selectedTestPart, setSelectedTestPart] = useState<2 | 3 | 4>(2);
   const [prioritizeUnlearnedInTest, setPrioritizeUnlearnedInTest] =
     useState<boolean>(true);
   const [shuffleSectionsInTest, setShuffleSectionsInTest] =
@@ -732,12 +750,22 @@ export default function App() {
   };
 
   const partQuestions = useMemo(
-    () => (selectedTestPart === 2 ? TEST2_QUESTIONS : TEST3_QUESTIONS),
+    () =>
+      selectedTestPart === 2
+        ? TEST2_QUESTIONS
+        : selectedTestPart === 3
+        ? TEST3_QUESTIONS
+        : TEST3_V2_QUESTIONS,
     [selectedTestPart]
   );
 
   const partSections = useMemo(
-    () => (selectedTestPart === 2 ? SECTIONS : TEST3_SECTIONS),
+    () =>
+      selectedTestPart === 2
+        ? SECTIONS
+        : selectedTestPart === 3
+        ? TEST3_SECTIONS
+        : TEST3_V2_SECTIONS,
     [selectedTestPart]
   );
 
@@ -786,9 +814,14 @@ export default function App() {
     [partQuestions, progressMap]
   );
 
-  // Start a random test with 1 question from each section of the selected test part
-  const startRandomCrossSectionTest = (part: 2 | 3 = selectedTestPart) => {
-    const targetQuestions = part === 2 ? TEST2_QUESTIONS : TEST3_QUESTIONS;
+  // Start a random test with questions from each section of the selected test part
+  const startRandomCrossSectionTest = (part: 2 | 3 | 4 = selectedTestPart) => {
+    const targetQuestions =
+      part === 2
+        ? TEST2_QUESTIONS
+        : part === 3
+        ? TEST3_QUESTIONS
+        : TEST3_V2_QUESTIONS;
     const unlearnedSet = new Set<string>(
       targetQuestions
         .filter(
@@ -800,9 +833,10 @@ export default function App() {
         .map((q) => q.id)
     );
 
+    const perSection = part === 4 ? 2 : 1;
     const qs = generateRandomTestAcrossSections({
       testPart: part,
-      questionsPerSection: 1,
+      questionsPerSection: perSection,
       shuffleOrder: shuffleSectionsInTest,
       prioritizeUnlearnedIds: prioritizeUnlearnedInTest
         ? unlearnedSet
@@ -810,13 +844,18 @@ export default function App() {
     });
 
     const nextTestId = Object.keys(ticketRecords).length + 1;
-    const timeMinutes = part === 3 ? 15 : 25;
-    const topicsCount = part === 3 ? TEST3_SECTIONS.length : SECTIONS.length;
+    const timeMinutes = part === 2 ? 25 : 15;
+    const topicsCount =
+      part === 2
+        ? SECTIONS.length
+        : part === 3
+        ? TEST3_SECTIONS.length
+        : TEST3_V2_SECTIONS.length;
 
     setActiveSession({
       mode: 'ticket_train',
-      title: `Итоговый тест (Тест ${part}) по всем разделам (${qs.length} вопр.)`,
-      subtitle: `По 1 случайному вопросу из каждого из ${topicsCount} разделов · Таймер ${timeMinutes} минут · Мгновенная проверка и разбор`,
+      title: `Итоговый тест (${getTestPartLabel(part)}) по всем разделам (${qs.length} вопр.)`,
+      subtitle: `По ${perSection} случайному вопросу из каждого из ${topicsCount} разделов · Таймер ${timeMinutes} минут · Мгновенная проверка и разбор`,
       initialQuestions: qs,
       ticketId: Math.min(25, nextTestId),
       shuffleOptions: shuffleOptionsInTest,
@@ -925,7 +964,7 @@ export default function App() {
     modeChoice?: 'resume' | 'restart'
   ) => {
     const sec = ALL_SECTIONS.find((s) => s.id === sectionId);
-    const displaySecId = sectionId > 100 ? sectionId - 100 : sectionId;
+    const displaySecId = getDisplaySectionId(sectionId);
     const allSecQs = getQuestionsBySection(sectionId);
     const filteredQs = onlyUnlearned
       ? allSecQs.filter(
@@ -986,8 +1025,10 @@ export default function App() {
       mode: 'section',
       title: `Раздел ${displaySecId}. ${sec?.title || ''}`,
       subtitle: `${finalQs.length} вопр. · ${
-        sec?.testPart === 3
-          ? 'Тест 3 · Пошаговое заучивание со схемами и разборами'
+        sec?.testPart === 4
+          ? 'Тест 3 (2 вар.) · Пошаговое заучивание со схемами и разборами'
+          : sec?.testPart === 3
+          ? 'Тест 3 (1 вар.) · Пошаговое заучивание со схемами и разборами'
           : 'Пошаговое заучивание с комментариями по конспекту лекций'
       }`,
       initialQuestions: finalQs,
@@ -1017,12 +1058,20 @@ export default function App() {
     hasPendingCloudWriteRef.current = false;
 
     const partQuestionIds = new Set(
-      (selectedTestPart === 2 ? TEST2_QUESTIONS : TEST3_QUESTIONS).map(
-        (q) => q.id
-      )
+      (selectedTestPart === 2
+        ? TEST2_QUESTIONS
+        : selectedTestPart === 3
+        ? TEST3_QUESTIONS
+        : TEST3_V2_QUESTIONS
+      ).map((q) => q.id)
     );
     const partSectionIds = new Set(
-      (selectedTestPart === 2 ? SECTIONS : TEST3_SECTIONS).map((s) => s.id)
+      (selectedTestPart === 2
+        ? SECTIONS
+        : selectedTestPart === 3
+        ? TEST3_SECTIONS
+        : TEST3_V2_SECTIONS
+      ).map((s) => s.id)
     );
 
     const nextProgressMap: Record<string, UserQuestionProgress> = {};
@@ -1141,7 +1190,7 @@ export default function App() {
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Тест {selectedTestPart}
+              {getTestPartLabel(selectedTestPart)}
             </button>
 
             <button
@@ -1240,7 +1289,7 @@ export default function App() {
         <div className="flex md:hidden items-center justify-around border-t border-slate-200 dark:border-slate-800 px-2 py-1.5 bg-slate-50 dark:bg-slate-900 text-xs overflow-x-auto">
           {(
             [
-              ['test', `Тест ${selectedTestPart}`],
+              ['test', getTestPartLabel(selectedTestPart)],
               ['sections', `Разделы (${partSections.length})`],
               ['mistakes', `Ошибки (${partStats.mistakes})`],
               ['bookmarks', `Избранное (${partStats.bookmarked})`],
@@ -1324,8 +1373,8 @@ export default function App() {
           {/* Workspace Secondary Sub-Toolbar: Test Part Switcher + Stats Progress + Theme Switch */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center gap-4 flex-1">
-              {/* Switcher between Тест 2 and Тест 3 */}
-              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start">
+              {/* Switcher between Тест 2, Тест 3 (1 вар.) and Тест 3 (2 вар.) */}
+              <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start gap-0.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1335,7 +1384,7 @@ export default function App() {
                     setShuffleSectionsInTest(false);
                     setShuffleOptionsInTest(true);
                   }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                     selectedTestPart === 2
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1352,20 +1401,37 @@ export default function App() {
                     setShuffleSectionsInTest(false);
                     setShuffleOptionsInTest(true);
                   }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                     selectedTestPart === 3
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  Тест 3
+                  Тест 3 (1 вар.)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSession(null);
+                    setConfirmResetOpen(false);
+                    setSelectedTestPart(4);
+                    setShuffleSectionsInTest(false);
+                    setShuffleOptionsInTest(true);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                    selectedTestPart === 4
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Тест 3 (2 вар.)
                 </button>
               </div>
 
               <div className="space-y-1.5 flex-1">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    Прогресс изучения (Тест {selectedTestPart}):
+                    Прогресс изучения ({getTestPartLabel(selectedTestPart)}):
                   </span>
                   <span className="font-mono tabular-nums">
                     Освоено вопросов:{' '}
@@ -1461,7 +1527,7 @@ export default function App() {
                   onClick={() =>
                     setActiveSession({
                       mode: 'mistakes',
-                      title: `Работа над ошибками (Тест ${selectedTestPart})`,
+                      title: `Работа над ошибками (${getTestPartLabel(selectedTestPart)})`,
                       subtitle: `Вопросов, в которых была допущена ошибка: ${partMistakeQuestions.length}`,
                       initialQuestions: partMistakeQuestions,
                     })
@@ -1497,14 +1563,14 @@ export default function App() {
                   type="button"
                   onClick={() => setConfirmResetOpen(true)}
                   className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
-                  title={`Сбросить прогресс (Тест ${selectedTestPart})`}
+                  title={`Сбросить прогресс (${getTestPartLabel(selectedTestPart)})`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
               ) : (
                 <div className="inline-flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2.5 py-1 text-xs">
                   <span className="text-rose-800 dark:text-rose-200 font-medium">
-                    Сбросить Тест {selectedTestPart}?
+                    Сбросить {getTestPartLabel(selectedTestPart)}?
                   </span>
                   <button
                     type="button"
@@ -1584,11 +1650,13 @@ export default function App() {
                       <span>
                         {selectedTestPart === 2
                           ? 'Тест 2 · Генератор комплексного тестирования · 26 тем · 25 минут'
-                          : 'Тест 3 · Генератор комплексного тестирования · 10 тем · 15 минут'}
+                          : selectedTestPart === 3
+                          ? 'Тест 3 (1 вар.) · Генератор комплексного тестирования · 10 тем · 15 минут'
+                          : 'Тест 3 (2 вар.) · Реальная база ЭЭС_2021_Валянский · 62 вопроса · 15 минут'}
                       </span>
                     </div>
                     <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                      Тест {selectedTestPart}: случайные вопросы из каждого раздела
+                      {getTestPartLabel(selectedTestPart)}: случайные вопросы из каждого раздела
                     </h1>
                     <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
                       {selectedTestPart === 2 ? (
@@ -1599,7 +1667,7 @@ export default function App() {
                           каждому ответу и ошибке даётся развёрнутый комментарий по конспекту
                           лекций, ПУЭ и ГОСТ.
                         </>
-                      ) : (
+                      ) : selectedTestPart === 3 ? (
                         <>
                           При каждом запуске система формирует новый вариант теста, выбирая
                           случайным образом по одному вопросу из всех{' '}
@@ -1607,12 +1675,19 @@ export default function App() {
                           База включает {TEST3_QUESTIONS.length} вопросов (включая схемы, задачи
                           с ручным вводом и разборы).
                         </>
+                      ) : (
+                        <>
+                          Второй вариант 3-го теста (<strong>{TEST3_V2_QUESTIONS.length} вопроса</strong>{' '}
+                          из оригинала ЭЭС_2021_Валянский, включая задания с выбором опор и кабелей
+                          по рисункам). Случайный тест выбирает по 2 вопроса из каждого из{' '}
+                          <strong>5 разделов</strong> (10 вопросов).
+                        </>
                       )}
                     </p>
                   </div>
 
                   {/* Quick Part Switcher inside Hero Card */}
-                  <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start">
+                  <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start gap-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1620,7 +1695,7 @@ export default function App() {
                         setShuffleSectionsInTest(false);
                         setShuffleOptionsInTest(true);
                       }}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                         selectedTestPart === 2
                           ? 'bg-blue-600 text-white shadow-2xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1635,13 +1710,28 @@ export default function App() {
                         setShuffleSectionsInTest(false);
                         setShuffleOptionsInTest(true);
                       }}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                         selectedTestPart === 3
                           ? 'bg-blue-600 text-white shadow-2xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                     >
-                      Тест 3
+                      Тест 3 (1 вар.)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTestPart(4);
+                        setShuffleSectionsInTest(false);
+                        setShuffleOptionsInTest(true);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                        selectedTestPart === 4
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Тест 3 (2 вар.)
                     </button>
                   </div>
                 </div>
@@ -1720,7 +1810,9 @@ export default function App() {
                     <span>
                       {selectedTestPart === 2
                         ? 'Начать Тест 2 (26 вопросов · 25 минут)'
-                        : 'Начать Тест 3 (10 вопросов · 15 минут)'}
+                        : selectedTestPart === 3
+                        ? 'Начать Тест 3 · 1 вар. (10 вопросов · 15 минут)'
+                        : 'Начать Тест 3 · 2 вар. (10 вопросов · 15 минут)'}
                     </span>
                   </button>
 
@@ -1736,6 +1828,29 @@ export default function App() {
                       </span>
                     </button>
                   )}
+
+                  {selectedTestPart === 4 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveSession({
+                          mode: 'marathon',
+                          title: `Все ${TEST3_V2_QUESTIONS.length} вопроса (Тест 3 · 2 вар.)`,
+                          subtitle: 'Полный проход всех вопросов второго варианта по порядку 1 → 62',
+                          initialQuestions: shuffleSectionsInTest
+                            ? [...TEST3_V2_QUESTIONS].sort(() => Math.random() - 0.5)
+                            : TEST3_V2_QUESTIONS,
+                          shuffleOptions: shuffleOptionsInTest,
+                        })
+                      }
+                      className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl text-sm sm:text-base font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      <span>
+                        Прорешать все {TEST3_V2_QUESTIONS.length} вопроса подряд
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1743,7 +1858,7 @@ export default function App() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-                    Охват разделов в Тесте {selectedTestPart} ({partSections.length} тем)
+                    Охват разделов в {getTestPartLabel(selectedTestPart)} ({partSections.length} тем)
                   </h2>
                   <button
                     type="button"
@@ -1756,7 +1871,7 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {partSections.map((sec) => {
-                    const displaySecId = sec.id > 100 ? sec.id - 100 : sec.id;
+                    const displaySecId = getDisplaySectionId(sec.id);
                     const secQs = getQuestionsBySection(sec.id);
                     const solvedCount = secQs.filter(
                       (q) =>
@@ -1818,7 +1933,7 @@ export default function App() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {partSections.map((sec) => {
-                  const displaySecId = sec.id > 100 ? sec.id - 100 : sec.id;
+                  const displaySecId = getDisplaySectionId(sec.id);
                   const secQs = getQuestionsBySection(sec.id);
                   const solvedCount = secQs.filter(
                     (q) =>
@@ -1916,7 +2031,7 @@ export default function App() {
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
-                    Работа над ошибками — Тест {selectedTestPart} ({partMistakeQuestions.length})
+                    Работа над ошибками — {getTestPartLabel(selectedTestPart)} ({partMistakeQuestions.length})
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                     Сюда автоматически попадают все вопросы, в которых вы ошиблись при
@@ -1931,7 +2046,7 @@ export default function App() {
                     onClick={() =>
                       setActiveSession({
                         mode: 'mistakes',
-                        title: `Тренировка: Работа над ошибками (Тест ${selectedTestPart})`,
+                        title: `Тренировка: Работа над ошибками (${getTestPartLabel(selectedTestPart)})`,
                         subtitle: `Вопросов к исправлению: ${partMistakeQuestions.length}`,
                         initialQuestions: partMistakeQuestions,
                       })
@@ -2124,7 +2239,7 @@ export default function App() {
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
-                    Избранные вопросы — Тест {selectedTestPart} ({partBookmarkedQuestions.length})
+                    Избранные вопросы — {getTestPartLabel(selectedTestPart)} ({partBookmarkedQuestions.length})
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                     Вопросы, которые вы отметили закладкой для быстрого повторения и
@@ -2138,7 +2253,7 @@ export default function App() {
                     onClick={() =>
                       setActiveSession({
                         mode: 'bookmarks',
-                        title: `Тренировка по избранным вопросам (Тест ${selectedTestPart})`,
+                        title: `Тренировка по избранным вопросам (${getTestPartLabel(selectedTestPart)})`,
                         subtitle: `Вопросов в избранном: ${partBookmarkedQuestions.length}`,
                         initialQuestions: partBookmarkedQuestions,
                       })
@@ -2334,15 +2449,20 @@ export default function App() {
                     <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold text-sm">
                       <Layers className="w-4 h-4" />
                       <span>
-                        Классический марафон ({selectedTestPart === 2 ? '1.1 → 26.12' : '1.1 → 10.10'})
+                        Классический марафон (
+                        {selectedTestPart === 2
+                          ? '1.1 → 26.12'
+                          : selectedTestPart === 3
+                          ? '1.1 → 10.10'
+                          : 'В2.1 → В2.62'}
+                        )
                       </span>
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                       Все {partQuestions.length} вопросов по порядку
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      Последовательное прохождение всей базы Теста {selectedTestPart} от 1-го до{' '}
-                      {partSections.length}-го раздела с мгновенным комментарием к каждому ответу.
+                      Последовательное прохождение всей базы ({getTestPartLabel(selectedTestPart)}) от 1-го вопроса до конца с мгновенным комментарием к каждому ответу.
                     </p>
                   </div>
                   <button
@@ -2350,7 +2470,7 @@ export default function App() {
                     onClick={() =>
                       setActiveSession({
                         mode: 'marathon',
-                        title: `Марафон ${partQuestions.length} (Тест ${selectedTestPart} · по порядку)`,
+                        title: `Марафон ${partQuestions.length} (${getTestPartLabel(selectedTestPart)} · по порядку)`,
                         subtitle: `Все ${partQuestions.length} вопросов курса по порядку`,
                         initialQuestions: partQuestions,
                       })
@@ -2384,7 +2504,7 @@ export default function App() {
                       );
                       setActiveSession({
                         mode: 'marathon',
-                        title: `Марафон ${partQuestions.length} (Тест ${selectedTestPart} · перемешанный)`,
+                        title: `Марафон ${partQuestions.length} (${getTestPartLabel(selectedTestPart)} · перемешанный)`,
                         subtitle: `Все ${partQuestions.length} вопросов в случайном порядке`,
                         initialQuestions: shuffled,
                       });
@@ -2404,21 +2524,30 @@ export default function App() {
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                       Тренажёр по рисункам и схемам (
-                      {partQuestions.filter((q) => q.figure).length} вопр.)
+                      {
+                        partQuestions.filter(
+                          (q) => q.figure || q.options.some((o) => Boolean(o.image))
+                        ).length
+                      }{' '}
+                      вопр.)
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
                       {selectedTestPart === 2
                         ? 'Все вопросы с графиками нагрузок, моментами машин, P-Q-диаграммой генератора, схемами включения КУ и кривыми потерь.'
-                        : 'Все 38 вопросов Теста 3 с чертежами пролётов, проводами, опорами, элементами кабелей и схемами замещения.'}
+                        : selectedTestPart === 3
+                        ? 'Вопросы 1-го варианта Теста 3 с чертежами пролётов, проводами, опорами, элементами кабелей и схемами замещения.'
+                        : 'Вопросы 2-го варианта Теста 3 с выбором опор ВЛ, конструкций кабелей и определением их элементов по рисункам.'}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      const figQs = partQuestions.filter((q) => q.figure);
+                      const figQs = partQuestions.filter(
+                        (q) => q.figure || q.options.some((o) => Boolean(o.image))
+                      );
                       setActiveSession({
                         mode: 'marathon',
-                        title: `Тренажёр по рисункам и схемам (Тест ${selectedTestPart})`,
+                        title: `Тренажёр по рисункам и схемам (${getTestPartLabel(selectedTestPart)})`,
                         subtitle: `Вопросы с иллюстрациями: ${figQs.length} шт.`,
                         initialQuestions: figQs,
                       });
@@ -2554,7 +2683,7 @@ export default function App() {
             <AdminUsersView
               totalQuestionsCount={ALL_QUESTIONS.length}
               test2TotalCount={TEST2_QUESTIONS.length}
-              test3TotalCount={TEST3_QUESTIONS.length}
+              test3TotalCount={TEST3_QUESTIONS.length + TEST3_V2_QUESTIONS.length}
               onEnsureSync={async () => {
                 await handleForceCloudSync();
               }}
@@ -2568,9 +2697,13 @@ export default function App() {
         const sec = ALL_SECTIONS.find((s) => s.id === sectionResumeModalSecId);
         const info = getSectionResumeInfo(sectionResumeModalSecId);
         if (!sec) return null;
-        const displaySecId = sec.id > 100 ? sec.id - 100 : sec.id;
+        const displaySecId = getDisplaySectionId(sec.id);
         const totalSecInPart =
-          sec.id > 100 ? TEST3_SECTIONS.length : SECTIONS.length;
+          sec.id > 200
+            ? TEST3_V2_SECTIONS.length
+            : sec.id > 100
+            ? TEST3_SECTIONS.length
+            : SECTIONS.length;
 
         return (
           <div
@@ -2680,7 +2813,9 @@ export default function App() {
         progressMap={progressMap}
         onToggleBookmark={handleToggleBookmark}
         onStartFromQuestion={(q) => {
-          setSelectedTestPart(q.testPart || (q.sectionId > 100 ? 3 : 2));
+          setSelectedTestPart(
+            q.testPart || (q.sectionId > 200 ? 4 : q.sectionId > 100 ? 3 : 2)
+          );
           startSectionSession(q.sectionId, false, q.id);
         }}
       />

@@ -100,9 +100,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   );
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
   const [shuffleOptions, setShuffleOptions] = useState<boolean>(
-    session.shuffleOptions !== undefined
-      ? session.shuffleOptions
-      : session.mode === 'section'
+    session.shuffleOptions !== undefined ? session.shuffleOptions : true
   );
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Date.now());
   const [showExplanationInExam, setShowExplanationInExam] = useState<boolean>(true);
@@ -136,11 +134,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setExamCompleted(false);
     setExamFailedReason(null);
     setPenaltyAddedCount(0);
-    if (session.shuffleOptions !== undefined) {
-      setShuffleOptions(session.shuffleOptions);
-    } else if (session.mode === 'section') {
-      setShuffleOptions(true);
-    }
+    setShuffleOptions(
+      session.shuffleOptions !== undefined ? session.shuffleOptions : true
+    );
     setShuffleSeed(Date.now());
   }, [session]);
 

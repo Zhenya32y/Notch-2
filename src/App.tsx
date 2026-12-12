@@ -152,7 +152,7 @@ export default function App() {
   const [shuffleSectionsInTest, setShuffleSectionsInTest] =
     useState<boolean>(false);
   const [shuffleOptionsInTest, setShuffleOptionsInTest] =
-    useState<boolean>(false);
+    useState<boolean>(true);
   const [searchModalOpen, setSearchModalOpen] = useState<boolean>(false);
   const [supportModalOpen, setSupportModalOpen] = useState<boolean>(false);
   const [supportQuestionRef, setSupportQuestionRef] = useState<string>('');
@@ -1333,7 +1333,7 @@ export default function App() {
                     setConfirmResetOpen(false);
                     setSelectedTestPart(2);
                     setShuffleSectionsInTest(false);
-                    setShuffleOptionsInTest(false);
+                    setShuffleOptionsInTest(true);
                   }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                     selectedTestPart === 2
@@ -1349,7 +1349,7 @@ export default function App() {
                     setActiveSession(null);
                     setConfirmResetOpen(false);
                     setSelectedTestPart(3);
-                    setShuffleSectionsInTest(true);
+                    setShuffleSectionsInTest(false);
                     setShuffleOptionsInTest(true);
                   }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
@@ -1618,7 +1618,7 @@ export default function App() {
                       onClick={() => {
                         setSelectedTestPart(2);
                         setShuffleSectionsInTest(false);
-                        setShuffleOptionsInTest(false);
+                        setShuffleOptionsInTest(true);
                       }}
                       className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                         selectedTestPart === 2
@@ -1632,7 +1632,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setSelectedTestPart(3);
-                        setShuffleSectionsInTest(true);
+                        setShuffleSectionsInTest(false);
                         setShuffleOptionsInTest(true);
                       }}
                       className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${

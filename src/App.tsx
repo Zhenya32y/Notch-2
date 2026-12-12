@@ -1332,6 +1332,8 @@ export default function App() {
                     setActiveSession(null);
                     setConfirmResetOpen(false);
                     setSelectedTestPart(2);
+                    setShuffleSectionsInTest(false);
+                    setShuffleOptionsInTest(false);
                   }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                     selectedTestPart === 2
@@ -1347,6 +1349,8 @@ export default function App() {
                     setActiveSession(null);
                     setConfirmResetOpen(false);
                     setSelectedTestPart(3);
+                    setShuffleSectionsInTest(true);
+                    setShuffleOptionsInTest(true);
                   }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                     selectedTestPart === 3
@@ -1611,7 +1615,11 @@ export default function App() {
                   <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start">
                     <button
                       type="button"
-                      onClick={() => setSelectedTestPart(2)}
+                      onClick={() => {
+                        setSelectedTestPart(2);
+                        setShuffleSectionsInTest(false);
+                        setShuffleOptionsInTest(false);
+                      }}
                       className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                         selectedTestPart === 2
                           ? 'bg-blue-600 text-white shadow-2xs'
@@ -1622,7 +1630,11 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSelectedTestPart(3)}
+                      onClick={() => {
+                        setSelectedTestPart(3);
+                        setShuffleSectionsInTest(true);
+                        setShuffleOptionsInTest(true);
+                      }}
                       className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                         selectedTestPart === 3
                           ? 'bg-blue-600 text-white shadow-2xs'

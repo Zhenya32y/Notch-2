@@ -1370,9 +1370,9 @@ export default function App() {
         </main>
       ) : (
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-          {/* Workspace Secondary Sub-Toolbar: Test Part Switcher + Stats Progress + Theme Switch */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 flex-1">
+          {/* Workspace Secondary Sub-Toolbar: Test Part Switcher + Actions + Full-Width Progress */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               {/* Switcher between Тест 2, Тест 3 (1 вар.) and Тест 3 (2 вар.) */}
               <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start gap-0.5">
                 <button
@@ -1384,7 +1384,7 @@ export default function App() {
                     setShuffleSectionsInTest(false);
                     setShuffleOptionsInTest(true);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     selectedTestPart === 2
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1401,7 +1401,7 @@ export default function App() {
                     setShuffleSectionsInTest(false);
                     setShuffleOptionsInTest(true);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     selectedTestPart === 3
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1418,7 +1418,7 @@ export default function App() {
                     setShuffleSectionsInTest(false);
                     setShuffleOptionsInTest(true);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     selectedTestPart === 4
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -1428,66 +1428,8 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="space-y-1.5 flex-1">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    Прогресс изучения ({getTestPartLabel(selectedTestPart)}):
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    Освоено вопросов:{' '}
-                    <strong className="text-emerald-600 dark:text-emerald-400">
-                      {partStats.correctOrMastered}
-                    </strong>{' '}
-                    / {partStats.total} (
-                    {partStats.total > 0
-                      ? Math.round((partStats.correctOrMastered / partStats.total) * 100)
-                      : 0}
-                    %)
-                  </span>
-                  <span>·</span>
-                  <span className="font-mono tabular-nums">
-                    Ошибок:{' '}
-                    <strong className="text-rose-600 dark:text-rose-400">
-                      {partStats.mistakes}
-                    </strong>
-                  </span>
-                  <span>·</span>
-                  <span className="font-mono tabular-nums">
-                    В избранном:{' '}
-                    <strong className="text-amber-600 dark:text-amber-400">
-                      {partStats.bookmarked}
-                    </strong>
-                  </span>
-                </div>
-
-                {/* Progress Bar */}
-                <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-                  <div
-                    className="bg-emerald-500 h-full transition-all duration-300"
-                    style={{
-                      width: `${
-                        partStats.total > 0
-                          ? (partStats.correctOrMastered / partStats.total) * 100
-                          : 0
-                      }%`,
-                    }}
-                  />
-                  <div
-                    className="bg-rose-500 h-full transition-all duration-300"
-                    style={{
-                      width: `${
-                        partStats.total > 0
-                          ? (partStats.mistakes / partStats.total) * 100
-                          : 0
-                      }%`,
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Right Workspace Controls */}
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {/* Right Workspace Controls */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setSearchModalOpen(true)}
@@ -1588,6 +1530,65 @@ export default function App() {
                   </button>
                 </div>
               )}
+              </div>
+            </div>
+
+            {/* Full-Width Progress Row */}
+            <div className="space-y-1.5 pt-3 border-t border-slate-100 dark:border-slate-800/80">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Прогресс изучения ({getTestPartLabel(selectedTestPart)}):
+                </span>
+                <span className="font-mono tabular-nums">
+                  Освоено вопросов:{' '}
+                  <strong className="text-emerald-600 dark:text-emerald-400">
+                    {partStats.correctOrMastered}
+                  </strong>{' '}
+                  / {partStats.total} (
+                  {partStats.total > 0
+                    ? Math.round((partStats.correctOrMastered / partStats.total) * 100)
+                    : 0}
+                  %)
+                </span>
+                <span>·</span>
+                <span className="font-mono tabular-nums">
+                  Ошибок:{' '}
+                  <strong className="text-rose-600 dark:text-rose-400">
+                    {partStats.mistakes}
+                  </strong>
+                </span>
+                <span>·</span>
+                <span className="font-mono tabular-nums">
+                  В избранном:{' '}
+                  <strong className="text-amber-600 dark:text-amber-400">
+                    {partStats.bookmarked}
+                  </strong>
+                </span>
+              </div>
+
+              {/* Progress Bar */}
+              <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                <div
+                  className="bg-emerald-500 h-full transition-all duration-300"
+                  style={{
+                    width: `${
+                      partStats.total > 0
+                        ? (partStats.correctOrMastered / partStats.total) * 100
+                        : 0
+                    }%`,
+                  }}
+                />
+                <div
+                  className="bg-rose-500 h-full transition-all duration-300"
+                  style={{
+                    width: `${
+                      partStats.total > 0
+                        ? (partStats.mistakes / partStats.total) * 100
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
             </div>
           </div>
 

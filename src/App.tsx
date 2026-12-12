@@ -2334,7 +2334,7 @@ export default function App() {
                     <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold text-sm">
                       <Layers className="w-4 h-4" />
                       <span>
-                        Классический марафон ({selectedTestPart === 2 ? '1.1 → 26.12' : '1.1 → 10.11'})
+                        Классический марафон ({selectedTestPart === 2 ? '1.1 → 26.12' : '1.1 → 10.10'})
                       </span>
                     </div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">

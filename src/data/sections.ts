@@ -37,9 +37,9 @@ export const TEST3_SECTIONS: SectionInfo[] = [
   { id: 105, testPart: 3, title: 'Изоляторы, подвески и линейная арматура', questionCount: 24, shortTag: 'Изоляторы и арматура' },
   { id: 106, testPart: 3, title: 'Опоры ВЛ и фундаменты', questionCount: 27, shortTag: 'Опоры и фундаменты' },
   { id: 107, testPart: 3, title: 'Климатические воздействия и колебания проводов', questionCount: 18, shortTag: 'Климат, гололёд и вибрация' },
-  { id: 108, testPart: 3, title: 'Кабели: конструкция, маркировка и распознавание элементов', questionCount: 61, shortTag: 'Кабели и распознавание' },
+  { id: 108, testPart: 3, title: 'Кабели: конструкция, маркировка и распознавание элементов', questionCount: 86, shortTag: 'Кабели и распознавание' },
   { id: 109, testPart: 3, title: 'Кабельная арматура и тепловой режим КЛ', questionCount: 8, shortTag: 'Арматура и тепловой режим КЛ' },
-  { id: 110, testPart: 3, title: 'Электрические параметры линий, схемы замещения и трансформаторы', questionCount: 11, shortTag: 'Параметры ЛЭП и схемы' },
+  { id: 110, testPart: 3, title: 'Электрические параметры линий, схемы замещения и трансформаторы', questionCount: 10, shortTag: 'Параметры ЛЭП и схемы' },
 ];
 
 export const ALL_SECTIONS: SectionInfo[] = [...SECTIONS, ...TEST3_SECTIONS];
